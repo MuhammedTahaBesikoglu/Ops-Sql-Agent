@@ -118,6 +118,16 @@ def test_writer_can_insert_escalation(connect: Connect) -> None:
     conn.rollback()  # leave no data behind
 
 
+def test_writer_can_return_only_the_new_id(connect: Connect) -> None:
+    """Column-level SELECT(id) allows `RETURNING id`, but no other column is readable."""
+    conn = connect("writer")
+    new_id = conn.execute(ESCALATION_INSERT + " RETURNING id").fetchone()[0]
+    assert isinstance(new_id, int)
+    conn.rollback()
+    _fails_with(conn, ESCALATION_INSERT + " RETURNING reason", errors.InsufficientPrivilege)
+    _fails_with(conn, "SELECT reason FROM ops.escalations", errors.InsufficientPrivilege)
+
+
 @pytest.mark.parametrize(
     "stmt",
     [
