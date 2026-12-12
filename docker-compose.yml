@@ -1,3 +1,21 @@
+# docker compose up --build    -> db, loader (one-shot), mcp, api, ui
+# docker compose up -d db      -> only the database (local development, tests)
+#
+# Every published port is bound to 127.0.0.1: the API has no authentication.
+# Each service receives only the secrets it needs (least privilege).
+
+x-app: &app
+  build: .
+  restart: unless-stopped
+  extra_hosts:
+    # Ollama runs on the host (Docker Desktop provides this name; Linux needs host-gateway).
+    - "host.docker.internal:host-gateway"
+
+x-db-env: &db-env
+  POSTGRES_HOST: db
+  POSTGRES_PORT: "5432" # inside the network; the host-side port is POSTGRES_PORT in .env
+  POSTGRES_DB: ${POSTGRES_DB:-ops}
+
 services:
   db:
     image: postgres:16
@@ -7,12 +25,12 @@ services:
       POSTGRES_DB: ${POSTGRES_DB:-ops}
       POSTGRES_USER: ${POSTGRES_ADMIN_USER:-postgres}
       POSTGRES_PASSWORD: ${POSTGRES_ADMIN_PASSWORD:?POSTGRES_ADMIN_PASSWORD must be set in .env}
-      # Consumed by db/init scripts (Phase 1) to create the app roles.
+      # Consumed by db/init scripts to create the app roles.
       AGENT_READER_PASSWORD: ${AGENT_READER_PASSWORD:?AGENT_READER_PASSWORD must be set in .env}
       AGENT_WRITER_PASSWORD: ${AGENT_WRITER_PASSWORD:?AGENT_WRITER_PASSWORD must be set in .env}
       AGENT_STATE_PASSWORD: ${AGENT_STATE_PASSWORD:?AGENT_STATE_PASSWORD must be set in .env}
     ports:
-      - "${POSTGRES_PORT:-5432}:5432"
+      - "127.0.0.1:${POSTGRES_PORT:-5432}:5432"
     volumes:
       - pgdata:/var/lib/postgresql/data
       - ./db/init:/docker-entrypoint-initdb.d:ro
@@ -21,6 +39,86 @@ services:
       interval: 5s
       timeout: 5s
       retries: 10
+
+  # One-shot: loads data/raw/*.csv on the first start, skips when the tables are already there.
+  loader:
+    <<: *app
+    restart: "no"
+    command: ["python", "scripts/load_olist.py", "--data-dir", "/data/raw", "--skip-if-loaded"]
+    environment:
+      <<: *db-env
+      POSTGRES_ADMIN_USER: ${POSTGRES_ADMIN_USER:-postgres}
+      POSTGRES_ADMIN_PASSWORD: ${POSTGRES_ADMIN_PASSWORD}
+    volumes:
+      - ./data/raw:/data/raw:ro
+    depends_on:
+      db:
+        condition: service_healthy
+
+  mcp:
+    <<: *app
+    command:
+      ["python", "-m", "ops_sql_agent.mcp_server", "--transport", "streamable-http",
+       "--host", "0.0.0.0", "--port", "8001"]
+    environment:
+      <<: *db-env
+      AGENT_READER_PASSWORD: ${AGENT_READER_PASSWORD}
+      AGENT_WRITER_PASSWORD: ${AGENT_WRITER_PASSWORD}
+      MAX_ROWS: ${MAX_ROWS:-200}
+      # Host headers accepted (DNS-rebinding protection): the api service, and local tools.
+      MCP_ALLOWED_HOSTS: "mcp:*,localhost:*,127.0.0.1:*"
+    ports:
+      - "127.0.0.1:8001:8001" # for MCP Inspector / Claude Desktop on this machine
+    depends_on:
+      loader:
+        condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD", "python", "-c", "import socket; socket.create_connection(('localhost', 8001), 2)"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+
+  api:
+    <<: *app
+    command: ["uvicorn", "ops_sql_agent.api.main:app", "--host", "0.0.0.0", "--port", "8000"]
+    environment:
+      <<: *db-env
+      AGENT_STATE_PASSWORD: ${AGENT_STATE_PASSWORD} # checkpointer only; no olist/ops access
+      MCP_SERVER_URL: http://mcp:8001/mcp
+      LLM_MODEL: ${LLM_MODEL:?LLM_MODEL must be set in .env}
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      OLLAMA_BASE_URL: ${OLLAMA_BASE_URL_DOCKER:-http://host.docker.internal:11434}
+      OLLAMA_NUM_CTX: ${OLLAMA_NUM_CTX:-8192}
+      REFERENCE_DATE: ${REFERENCE_DATE:-}
+      MAX_SQL_ATTEMPTS: ${MAX_SQL_ATTEMPTS:-3}
+      MAX_ROWS: ${MAX_ROWS:-200}
+      MAX_ESCALATIONS: ${MAX_ESCALATIONS:-200}
+    ports:
+      - "127.0.0.1:8000:8000"
+    depends_on:
+      mcp:
+        condition: service_healthy
+    healthcheck:
+      # Liveness only (the API answers); /health itself also checks the LLM and may be 503.
+      test: ["CMD", "python", "-c", "import urllib.request as u; u.urlopen('http://localhost:8000/docs', timeout=3)"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+
+  ui:
+    <<: *app
+    command:
+      ["streamlit", "run", "ui/app.py", "--server.address", "0.0.0.0", "--server.port", "8501",
+       "--server.headless", "true", "--browser.gatherUsageStats", "false",
+       "--server.fileWatcherType", "none"]
+    environment:
+      API_URL: http://api:8000 # the UI holds no secrets and talks only to the API
+    ports:
+      - "127.0.0.1:8501:8501"
+    depends_on:
+      api:
+        condition: service_healthy
 
 volumes:
   pgdata:

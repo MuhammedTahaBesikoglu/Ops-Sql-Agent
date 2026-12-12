@@ -2,7 +2,41 @@
 
 Türkçe soruları SQL'e çeviren, yazma işlemlerinde insan onayı isteyen MCP + LangGraph tabanlı operasyon agent'ı.
 
-> 🚧 Geliştirme aşamasında (Faz 5 — insan onaylı yazma).
+> 🚧 Geliştirme aşamasında (Faz 6 — API + UI + Docker).
+
+## Tek komutla çalıştırma (Docker)
+
+Ön koşul: `data/raw/` altında Olist CSV'leri, `.env` (bkz. `.env.example`) ve bir LLM
+(ör. host'ta çalışan Ollama + `LLM_MODEL=ollama:qwen2:latest`).
+
+```bash
+cp .env.example .env        # şifreleri ve LLM_MODEL'i doldur
+docker compose up --build
+```
+
+| Servis | Adres | Görev |
+|---|---|---|
+| `ui` | http://localhost:8501 | Streamlit sohbet ekranı (sadece API ile konuşur, sır tutmaz) |
+| `api` | http://localhost:8000/docs | FastAPI: `/chat`, `/chat/{thread_id}/decision`, `/threads/{thread_id}`, `/health` |
+| `mcp` | http://localhost:8001/mcp | MCP server (streamable HTTP); Inspector/Claude Desktop ile de kullanılabilir |
+| `loader` | – | İlk açılışta CSV'leri yükler, sonra "zaten yüklü" deyip çıkar |
+| `db` | localhost:`POSTGRES_PORT` | PostgreSQL 16 |
+
+- Bütün portlar sadece `127.0.0.1`'e açılır: API'de kimlik doğrulama yok, `reviewer` alanı beyana dayalı.
+- Her servis sadece ihtiyaç duyduğu sırları alır: UI hiçbir şifre görmez, MCP admin şifresini görmez, API sadece checkpointer şifresini ve LLM anahtarını görür.
+- Ollama host'ta çalışıyorsa container'lar ona `host.docker.internal` üzerinden erişir (`OLLAMA_BASE_URL_DOCKER`).
+
+### API örnekleri
+
+```bash
+curl -s localhost:8000/chat -H 'content-type: application/json' \
+  -d '{"message": "Toplam kaç sipariş var?"}'
+# yazma isteği -> {"status": "pending_approval", "pending_approval": {...}, "thread_id": "..."}
+curl -s localhost:8000/chat/<thread_id>/decision -H 'content-type: application/json' \
+  -d '{"decision": "approve", "reviewer": "ayse"}'
+curl -s localhost:8000/threads/<thread_id>
+curl -s localhost:8000/health      # 200 ok / 503 degraded (mcp, db, checkpointer, llm)
+```
 
 ## Hızlı başlangıç (geliştirme)
 

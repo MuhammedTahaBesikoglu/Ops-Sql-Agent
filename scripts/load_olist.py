@@ -296,12 +296,38 @@ def load(data_dir: Path) -> dict[str, int]:
     return counts
 
 
+def already_loaded() -> bool:
+    """True if every expected olist table exists and is non-empty (Docker restarts skip reload)."""
+    tables = [table_name_for(name) for name in EXPECTED_FILES]
+    with psycopg.connect(admin_conninfo()) as conn:
+        for table in tables:
+            exists = conn.execute(
+                "SELECT to_regclass(%s) IS NOT NULL", (f"{SCHEMA}.{table}",)
+            ).fetchone()[0]
+            if not exists:
+                return False
+            has_rows = conn.execute(
+                sql.SQL("SELECT EXISTS (SELECT 1 FROM {})").format(sql.Identifier(SCHEMA, table))
+            ).fetchone()[0]
+            if not has_rows:
+                return False
+    return True
+
+
 def main(argv: list[str] | None = None) -> int:
     """CLI entry point."""
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--data-dir", type=Path, default=Path("data/raw"))
+    parser.add_argument(
+        "--skip-if-loaded",
+        action="store_true",
+        help="do nothing if all olist tables already exist and have rows (used by Docker)",
+    )
     args = parser.parse_args(argv)
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
+    if args.skip_if_loaded and already_loaded():
+        log.info("olist tables already loaded; skipping (run without --skip-if-loaded to reload)")
+        return 0
     load(args.data_dir)
     return 0
 

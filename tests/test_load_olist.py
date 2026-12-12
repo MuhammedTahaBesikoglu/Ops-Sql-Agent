@@ -78,3 +78,17 @@ def test_read_table_spec_handles_bom_and_multiline(tmp_path: Path) -> None:
     assert spec.table == "order_reviews"
     assert spec.columns == ("review_id", "review_score", "review_comment_message")
     assert spec.types == ("TEXT", "SMALLINT", "TEXT")
+
+
+@pytest.mark.integration
+def test_skip_if_loaded_does_not_touch_the_data(db_available: None, monkeypatch) -> None:
+    """Docker restarts run the loader with --skip-if-loaded: it must not reload."""
+    from scripts import load_olist
+
+    assert load_olist.already_loaded() is True
+
+    def fail(_data_dir: Path) -> None:
+        raise AssertionError("load() must not run when the data is already there")
+
+    monkeypatch.setattr(load_olist, "load", fail)
+    assert load_olist.main(["--skip-if-loaded", "--data-dir", "does-not-exist"]) == 0

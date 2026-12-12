@@ -1,0 +1,19 @@
+# Secrets: passed to containers as environment variables, never baked into the image
+.env
+.env.*
+!.env.example
+
+# Dataset (CC BY-NC-SA 4.0): mounted into the loader container at runtime
+data/
+
+# Local environments and caches
+.venv
+.git
+**/__pycache__
+**/*.py[oc]
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+evals/reports/
+.vscode/
+.idea/

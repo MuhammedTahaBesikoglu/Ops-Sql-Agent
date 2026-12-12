@@ -14,10 +14,13 @@ Full spec: `../ops-sql-agent-spec.md`. Implement phases (spec §14) in order; st
 ## Commands
 - Install: `uv sync`
 - DB: `docker compose up -d db`
+- Full stack: `docker compose up --build` (db, loader, mcp, api, ui; ports on 127.0.0.1)
+- API locally: `uv run uvicorn ops_sql_agent.api.main:app` (needs MCP over HTTP: `uv run python -m ops_sql_agent.mcp_server --transport streamable-http`)
+- UI locally: `uv run streamlit run ui/app.py`
 - Load data: `uv run python scripts/load_olist.py` (idempotent; re-run after `docker compose down -v`)
 - Tests: `uv run pytest` (`-m "not integration"` to skip DB tests)
 - Lint/format: `uv run ruff check .` / `uv run ruff format .`
 - Hooks: `uv run pre-commit install`
 
 ## Security model (do not weaken)
-DB roles are the last line of defense: `agent_reader` = SELECT only; `agent_writer` = INSERT on `ops.escalations` only; `statement_timeout = 5s`. sqlglot validation and prompts are extra layers, never the only one.
+DB roles are the last line of defense: `agent_reader` = SELECT only; `agent_writer` = INSERT on `ops.escalations` only (+ SELECT(id)); `agent_state` = only its own `agent_state` schema (checkpoints); `statement_timeout = 5s`. Writes need human approval (`interrupt`). sqlglot validation and prompts are extra layers, never the only one.
