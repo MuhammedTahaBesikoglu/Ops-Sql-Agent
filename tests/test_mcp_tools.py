@@ -169,6 +169,16 @@ async def test_run_select_unknown_column_lists_real_columns(server: MCPServer) -
     assert "order_status" in message
 
 
+async def test_run_select_unknown_column_says_which_table_has_it(server: MCPServer) -> None:
+    message = await call_error(server, "run_select", sql="SELECT o.seller_id FROM olist.orders o")
+    assert "Column `seller_id` exists in: olist.order_items, olist.sellers" in message
+
+
+async def test_run_select_column_that_exists_nowhere(server: MCPServer) -> None:
+    message = await call_error(server, "run_select", sql="SELECT carrier FROM olist.orders")
+    assert "No table has a column named `carrier`" in message
+
+
 async def test_run_select_unknown_table_lists_tables(server: MCPServer) -> None:
     message = await call_error(server, "run_select", sql="SELECT * FROM olist.order")
     assert "Available tables:" in message

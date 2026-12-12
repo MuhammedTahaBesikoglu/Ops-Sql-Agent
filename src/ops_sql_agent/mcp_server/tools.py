@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import base64
 import datetime as dt
+import re
 import uuid
 from decimal import Decimal
 from typing import Any, Literal
@@ -171,7 +172,9 @@ def run_select(db: Database, semantic: SemanticLayer, query: str, max_rows: int)
     try:
         result = db.fetch(validated.sql)
     except errors.UndefinedColumn as exc:
-        raise ToolError(_pg_message(exc) + _columns_hint(db, validated.tables)) from exc
+        raise ToolError(
+            _pg_message(exc) + _column_location_hint(db, exc) + _columns_hint(db, validated.tables)
+        ) from exc
     except errors.UndefinedTable as exc:
         tables = ", ".join(t.table for t in list_tables(db, semantic).tables)
         raise ToolError(f"{_pg_message(exc)} Available tables: {tables}.") from exc
@@ -273,6 +276,26 @@ def _table_columns(db: Database, name: str) -> list[tuple[str, str, bool]]:
         "WHERE table_schema = %s AND table_name = %s ORDER BY ordinal_position",
         (schema, relname),
     ).rows
+
+
+_MISSING_COLUMN_RE = re.compile(r'column "?(?:[\w]+\.)?([\w]+)"? does not exist')
+
+
+def _column_location_hint(db: Database, exc: psycopg.Error) -> str:
+    """' Column `seller_id` exists in: olist.order_items, olist.sellers.' (or nowhere)."""
+    match = _MISSING_COLUMN_RE.search(exc.diag.message_primary or "")
+    if not match:
+        return ""
+    column = match.group(1)
+    rows = _fetch(
+        db,
+        "SELECT table_schema || '.' || table_name FROM information_schema.columns "
+        "WHERE column_name = %s AND table_schema = ANY(%s) ORDER BY 1",
+        (column, list(ALLOWED_SCHEMAS)),
+    ).rows
+    if not rows:
+        return f" No table has a column named `{column}`; this data may not exist."
+    return f" Column `{column}` exists in: {', '.join(r[0] for r in rows)} (JOIN that table)."
 
 
 def _columns_hint(db: Database, tables: tuple[str, ...]) -> str:
