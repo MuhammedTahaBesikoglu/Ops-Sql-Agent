@@ -2,16 +2,21 @@
 
 from datetime import date
 from functools import lru_cache
+from pathlib import Path
 
 from pydantic import Field, SecretStr, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+# src/ops_sql_agent/config.py -> project root. Lets MCP clients such as Claude Desktop start
+# the server from any working directory and still find `.env` and `semantic/schema.yaml`.
+PROJECT_ROOT = Path(__file__).resolve().parents[2]
 
 
 class Settings(BaseSettings):
     """All runtime configuration. Field names map 1:1 to upper-case env vars."""
 
     model_config = SettingsConfigDict(
-        env_file=".env",
+        env_file=(PROJECT_ROOT / ".env", ".env"),
         env_file_encoding="utf-8",
         extra="ignore",
     )
@@ -33,6 +38,12 @@ class Settings(BaseSettings):
 
     # MCP
     mcp_server_url: str = "http://localhost:8001/mcp"
+    mcp_host: str = "127.0.0.1"
+    mcp_port: int = 8001
+    # Comma-separated Host header patterns accepted by the streamable HTTP transport
+    # (DNS-rebinding protection), e.g. "localhost:*,127.0.0.1:*,mcp:*".
+    mcp_allowed_hosts: str = "localhost:*,127.0.0.1:*,[::1]:*"
+    semantic_schema_path: Path = PROJECT_ROOT / "semantic" / "schema.yaml"
 
     # Agent
     reference_date: date | None = None
@@ -59,6 +70,11 @@ class Settings(BaseSettings):
         if isinstance(value, str) and not value.strip():
             return None
         return value
+
+    @property
+    def mcp_allowed_host_list(self) -> list[str]:
+        """`mcp_allowed_hosts` split into a list."""
+        return [h.strip() for h in self.mcp_allowed_hosts.split(",") if h.strip()]
 
     @property
     def langfuse_enabled(self) -> bool:
