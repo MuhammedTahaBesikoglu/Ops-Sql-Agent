@@ -162,6 +162,17 @@ uv run python -m ops_sql_agent.cli "2018'de en çok sipariş alan 5 eyalet hangi
 uv run python -m ops_sql_agent.cli --url http://localhost:8001/mcp "..."   # çalışan MCP server'a bağlan
 ```
 
+## Gözlemlenebilirlik (Langfuse)
+
+`.env`'e `LANGFUSE_PUBLIC_KEY`, `LANGFUSE_SECRET_KEY` ve `LANGFUSE_HOST` (ör. `https://cloud.langfuse.com`) girilirse her agent çalıştırması bir trace olur (Langfuse Python SDK v5, `langfuse.langchain.CallbackHandler`):
+
+- **trace** `ops-sql-agent.ask` (soru) veya `ops-sql-agent.resume` (onay/red). **Session = `thread_id`**: bir konuşmanın soruları ve onay kararı aynı session'da görünür.
+- LangGraph **düğümleri**, her **LLM çağrısı** (model adı, token sayıları, maliyet) ve her **MCP tool çağrısı** (`mcp.run_select` vb.: argümanlar, sonuç, hata). Tool span'inin `langgraph_node` metadata'sı onu çağıran düğümü gösterir.
+- Etiketler: `api`, `cli`; eval çalıştırmaları `eval-run-<tarih>` (Faz 8).
+- Health check ve başlangıç sorguları trace'lenmez (Langfuse'u doldurmasın diye).
+
+Anahtarlar yoksa uygulama aynen çalışır; tracing kapalıdır ve bir uyarı loglanır. Maliyeti Langfuse, modelin fiyat tablosundan hesaplar: yerel Ollama modellerinin fiyatı yoktur (maliyet 0 görünür); istenirse Langfuse'ta *Settings → Models* altından özel fiyat tanımlanabilir.
+
 ## Veri seti
 
 [Brazilian E-Commerce Public Dataset by Olist](https://www.kaggle.com/datasets/olistbr/brazilian-ecommerce) — **CC BY-NC-SA 4.0**.

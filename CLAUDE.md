@@ -22,5 +22,8 @@ Full spec: `../ops-sql-agent-spec.md`. Implement phases (spec §14) in order; st
 - Lint/format: `uv run ruff check .` / `uv run ruff format .`
 - Hooks: `uv run pre-commit install`
 
+## Tracing
+`observability.py`: `Tracing.from_settings()` (disabled + warning without LANGFUSE_* keys). One ask/resume = one trace (session = thread_id); MCP tool spans only inside a run. Tests use an in-memory OTel `span_exporter` (no server).
+
 ## Security model (do not weaken)
 DB roles are the last line of defense: `agent_reader` = SELECT only; `agent_writer` = INSERT on `ops.escalations` only (+ SELECT(id)); `agent_state` = only its own `agent_state` schema (checkpoints); `statement_timeout = 5s`. Writes need human approval (`interrupt`). sqlglot validation and prompts are extra layers, never the only one.
