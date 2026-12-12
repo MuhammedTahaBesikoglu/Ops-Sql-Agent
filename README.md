@@ -2,7 +2,7 @@
 
 Türkçe soruları SQL'e çeviren, yazma işlemlerinde insan onayı isteyen MCP + LangGraph tabanlı operasyon agent'ı.
 
-> 🚧 Geliştirme aşamasında (Faz 4 — agent, sadece okuma).
+> 🚧 Geliştirme aşamasında (Faz 5 — insan onaylı yazma).
 
 ## Hızlı başlangıç (geliştirme)
 
@@ -16,6 +16,8 @@ uv run pytest
 
 > `db/init/` scriptleri sadece **boş** volume'da çalışır. Rolleri/şemaları değiştirdiysen:
 > `docker compose down -v && docker compose up -d db`, ardından veriyi tekrar yükle.
+> Var olan bir volume'a sadece yeni bir script eklemek için (ör. `04_agent_state.sql`):
+> `docker compose exec -e AGENT_STATE_PASSWORD=... db psql -U postgres -d ops -f /docker-entrypoint-initdb.d/04_agent_state.sql`
 
 ## Veritabanı güvenliği
 
@@ -23,7 +25,8 @@ uv run pytest
 |---|---|
 | `agent_reader` | `olist` ve `ops` şemalarında sadece `SELECT`; oturum varsayılanı read-only |
 | `agent_writer` | Sadece `ops.escalations` üzerinde `INSERT` (+ sequence `USAGE`) |
-| İkisi de | Superuser değil, `statement_timeout = 5s`, `public` şemasına ve temp tablolara erişim yok |
+| `agent_state` | Sadece kendi `agent_state` şeması (LangGraph checkpoint tabloları); `olist`/`ops`'a hiç erişimi yok |
+| Hepsi | Superuser değil, `statement_timeout = 5s`, `public` şemasına ve temp tablolara erişim yok |
 
 Bu kurallar `tests/test_db_security.py` ile veritabanına karşı test edilir.
 (`agent_writer` ayrıca sadece `ops.escalations.id` kolonunu okuyabilir; böylece
@@ -80,11 +83,15 @@ Açık bir `StateGraph` (hazır ReAct agent değil):
 ```mermaid
 flowchart LR
     S((START)) --> R[route]
-    R -->|read| E[explore_schema]
-    R -->|write / out_of_scope / clarify| X((END))
+    R -->|read / write| E[explore_schema]
+    R -->|out_of_scope / clarify / desteklenmeyen yazma| X((END))
     E --> G[generate_sql] --> EX[execute_sql]
     EX -->|hata, deneme < 3| F[fix_sql] --> EX
-    EX -->|sonuç / 3 deneme doldu| A[answer] --> X
+    EX -->|read: sonuç / 3 deneme doldu| A[answer] --> X
+    EX -->|write: etkilenecek siparişler| P[propose_action]
+    P --> H{{human_approval<br/>interrupt}}
+    H -->|onay| C[create_escalations] --> X
+    H -->|red| RJ[reject_action] --> X
 ```
 
 - **route**: soru okuma mı, yazma mı, kapsam dışı mı, belirsiz mi? (yapılandırılmış çıktı)
@@ -92,7 +99,29 @@ flowchart LR
 - **generate_sql / fix_sql**: `{reasoning, sql}`; hata mesajı (gerçek kolon listesiyle) düzeltmeye girdi olur, en fazla `MAX_SQL_ATTEMPTS` deneme
 - **answer**: Türkçe cevap *sadece* sonuçtan. Cevaptaki her sayı sonuçla karşılaştırılır (`agent/grounding.py`); kaynağı olmayan sayı varsa LLM metni atılır, şablon cevap kullanılır
 
-Agent veritabanına yalnızca MCP üzerinden erişir (resmi SDK `mcp.Client`). LLM `LLM_MODEL` ile seçilir (`init_chat_model`), ör. `ollama:qwen2:latest`.
+### İnsan onaylı yazma (human-in-the-loop)
+
+"Ağustos 2018'de 7 günden fazla geciken siparişler için eskalasyon kaydı aç." gibi bir istek:
+
+1. **Okuma**: aynı SQL döngüsü, etkilenecek siparişleri bulan bir `SELECT` yazar (hiçbir şey yazmadan).
+2. **propose_action**: plan hazırlanır: kaç sipariş, hangi `order_id`'ler, sebep, öncelik, kullanılan SQL. Zaten eskalasyonu olan siparişler plandan çıkarılır; plan `MAX_ESCALATIONS`'ı aşarsa istek reddedilir.
+3. **human_approval**: `interrupt()` ile durur. Onay `{"approved": true, "approved_by": "..."}` olmalı (pydantic, strict: `"yes"`, `1` gibi değerler geçersiz, istek beklemede kalır).
+4. **create_escalations**: sadece onaydan sonra, MCP `create_escalation` (`agent_writer` rolü) ile. Red edilirse hiçbir şey yazılmaz; karar checkpoint'te kayıtlı kalır.
+
+Bekleyen onaylar **Postgres checkpointer**'da (`agent_state` rolü/şeması) durur; süreç kapanıp açılsa da kaybolmaz.
+Silme/güncelleme istekleri baştan reddedilir; MCP'de böyle bir araç yok, DB rolü de izin vermez.
+
+```bash
+uv run python -m ops_sql_agent.cli "Ağustos 2018'de 7 günden fazla geciken siparişler için eskalasyon kaydı aç."
+#  -> plan + "Onaylıyor musun? [e/h/Enter = sonra]"
+uv run python -m ops_sql_agent.cli --pending <thread_id>                  # başka bir süreçten
+uv run python -m ops_sql_agent.cli --resume <thread_id> --approve --approver ayse
+uv run python -m ops_sql_agent.cli --resume <thread_id> --reject --note "yanlış dönem"
+```
+
+> Windows notu: psycopg'nin async modu Windows'un varsayılan event loop'unda çalışmadığı için checkpointer, senkron `PostgresSaver`'ı bir worker thread'de çalıştıran küçük bir adaptördür (`agent/checkpoint.py`).
+
+Agent iş verisine yalnızca MCP üzerinden erişir (resmi SDK `mcp.Client`). LLM `LLM_MODEL` ile seçilir (`init_chat_model`), ör. `ollama:qwen2:latest`.
 
 ```bash
 uv run python -m ops_sql_agent.cli "2018'de en çok sipariş alan 5 eyalet hangileri?"
