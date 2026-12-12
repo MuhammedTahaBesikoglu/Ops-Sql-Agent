@@ -1,0 +1,22 @@
+# CLAUDE.md — ops-sql-agent
+
+Full spec: `../ops-sql-agent-spec.md`. Implement phases (spec §14) in order; stop and summarize after each.
+
+## Rules
+1. **Check current docs before using a library.** MCP Python SDK v2, LangGraph 1.x, LangChain 1.x, Langfuse v5 changed APIs; don't write old APIs from memory.
+2. **No guessing.** Read dataset column names, model names and library functions from the real source. Ask when unsure.
+3. **Tests first** for `sql_validator.py`.
+4. **Never commit secrets or data:** `.env`, API keys, `data/raw/` stay out of git.
+5. Small Conventional Commits (`feat:`, `fix:`, `test:`, `chore:` ...).
+6. **Code in English, user-facing text in Turkish.**
+7. Type hints + docstrings; short, testable functions.
+
+## Commands
+- Install: `uv sync`
+- DB: `docker compose up -d db`
+- Tests: `uv run pytest`
+- Lint/format: `uv run ruff check .` / `uv run ruff format .`
+- Hooks: `uv run pre-commit install`
+
+## Security model (do not weaken)
+DB roles are the last line of defense: `agent_reader` = SELECT only; `agent_writer` = INSERT on `ops.escalations` only; `statement_timeout = 5s`. sqlglot validation and prompts are extra layers, never the only one.
