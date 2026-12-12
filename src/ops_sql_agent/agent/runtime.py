@@ -58,7 +58,9 @@ class Agent:
         reference_date: dt.date,
         settings: Settings,
         checkpointer: BaseCheckpointSaver | None = None,
+        graph: CompiledStateGraph | None = None,
     ) -> None:
+        """`graph` lets callers share one compiled graph (e.g. the API, one Agent per request)."""
         self.context = AgentContext(
             llm=llm,
             db=db,
@@ -66,7 +68,7 @@ class Agent:
             max_rows=settings.max_rows,
             max_escalations=settings.max_escalations,
         )
-        self.graph: CompiledStateGraph = build_graph(
+        self.graph: CompiledStateGraph = graph or build_graph(
             checkpointer=checkpointer, max_attempts=settings.max_sql_attempts
         )
 
@@ -95,6 +97,11 @@ class Agent:
         """The approval request a thread is waiting on, if any (read from the checkpointer)."""
         snapshot = await self.graph.aget_state({"configurable": {"thread_id": thread_id}})
         return _approval_request(snapshot.interrupts)
+
+    async def thread_state(self, thread_id: str) -> dict[str, Any] | None:
+        """The checkpointed state of a thread, or None if the thread is unknown."""
+        snapshot = await self.graph.aget_state({"configurable": {"thread_id": thread_id}})
+        return dict(snapshot.values) if snapshot.values else None
 
     async def _run(
         self, payload: dict[str, Any] | Command, thread_id: str, config: dict[str, Any] | None

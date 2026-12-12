@@ -1,1 +1,1 @@
-"""FastAPI application exposing the agent over HTTP."""
+"""HTTP API (FastAPI) over the agent."""
