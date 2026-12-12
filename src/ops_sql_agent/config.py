@@ -26,6 +26,8 @@ class Settings(BaseSettings):
     anthropic_api_key: SecretStr | None = None
     openai_api_key: SecretStr | None = None
     ollama_base_url: str = "http://localhost:11434"
+    # Ollama's default context window is small; longer prompts are silently truncated.
+    ollama_num_ctx: int = Field(default=8192, ge=2048)
 
     # Database
     postgres_host: str = "localhost"
