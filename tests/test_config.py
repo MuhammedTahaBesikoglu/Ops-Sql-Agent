@@ -12,6 +12,7 @@ def clean_env(monkeypatch: pytest.MonkeyPatch) -> pytest.MonkeyPatch:
     """Isolate tests from the developer's real `.env` and environment."""
     for name in Settings.model_fields:
         monkeypatch.delenv(name.upper(), raising=False)
+    monkeypatch.delenv("LANGFUSE_BASE_URL", raising=False)  # alias of LANGFUSE_HOST
     return monkeypatch
 
 
@@ -38,3 +39,9 @@ def test_reference_date_and_langfuse_parse(clean_env: pytest.MonkeyPatch) -> Non
     settings = Settings(_env_file=None)
     assert settings.reference_date == date(2018, 10, 17)
     assert settings.langfuse_enabled is True
+
+
+@pytest.mark.parametrize("name", ["LANGFUSE_HOST", "LANGFUSE_BASE_URL"])
+def test_langfuse_host_accepts_both_env_names(clean_env: pytest.MonkeyPatch, name: str) -> None:
+    clean_env.setenv(name, "https://us.cloud.langfuse.com")
+    assert Settings(_env_file=None).langfuse_host == "https://us.cloud.langfuse.com"

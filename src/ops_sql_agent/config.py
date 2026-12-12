@@ -4,7 +4,7 @@ from datetime import date
 from functools import lru_cache
 from pathlib import Path
 
-from pydantic import Field, SecretStr, field_validator
+from pydantic import AliasChoices, Field, SecretStr, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 # src/ops_sql_agent/config.py -> project root. Lets MCP clients such as Claude Desktop start
@@ -60,7 +60,10 @@ class Settings(BaseSettings):
     # Langfuse
     langfuse_public_key: str | None = None
     langfuse_secret_key: SecretStr | None = None
-    langfuse_host: str | None = None
+    # LANGFUSE_BASE_URL is the name the Langfuse v5 docs use; LANGFUSE_HOST the spec's name.
+    langfuse_host: str | None = Field(
+        default=None, validation_alias=AliasChoices("langfuse_host", "langfuse_base_url")
+    )
 
     @field_validator(
         "anthropic_api_key",
