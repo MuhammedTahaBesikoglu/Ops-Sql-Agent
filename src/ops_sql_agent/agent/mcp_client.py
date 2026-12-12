@@ -15,6 +15,7 @@ from mcp.server import MCPServer
 
 from ops_sql_agent.agent.context import ToolCallError
 from ops_sql_agent.config import PROJECT_ROOT
+from ops_sql_agent.observability import Tracing, tool_output
 
 MCPTarget = str | StdioServerParameters | MCPServer
 """A streamable HTTP URL, a stdio command, or (in tests) an in-process server."""
@@ -32,20 +33,36 @@ def stdio_target(python: str) -> StdioServerParameters:
 class MCPDatabase:
     """`DatabasePort` implementation over an open MCP client session."""
 
-    def __init__(self, client: Client) -> None:
+    def __init__(self, client: Client, tracing: Tracing | None = None) -> None:
         self._client = client
+        self._tracing = tracing or Tracing.disabled()
 
     @classmethod
     @asynccontextmanager
     async def connect(
-        cls, target: MCPTarget, timeout_seconds: float = 30.0
+        cls, target: MCPTarget, timeout_seconds: float = 30.0, tracing: Tracing | None = None
     ) -> AsyncIterator[MCPDatabase]:
         """Open one session for the lifetime of the context (reused across graph runs)."""
         async with Client(target, read_timeout_seconds=timeout_seconds) as client:
-            yield cls(client)
+            yield cls(client, tracing)
 
     async def call(self, tool: str, **arguments: Any) -> dict[str, Any]:
-        """Call a tool and return its structured result, or raise ToolCallError."""
+        """Call a tool and return its structured result, or raise ToolCallError.
+
+        Each call is a `mcp.<tool>` span in the current trace (when tracing is enabled).
+        """
+        with self._tracing.tool(tool, arguments) as span:
+            try:
+                result = await self._call(tool, arguments)
+            except ToolCallError as exc:
+                span.update(
+                    level="ERROR", status_message=exc.message, output={"error": exc.message}
+                )
+                raise
+            span.update(output=tool_output(result))
+            return result
+
+    async def _call(self, tool: str, arguments: dict[str, Any]) -> dict[str, Any]:
         result = await self._client.call_tool(tool, arguments)
         if result.is_error:
             text = " ".join(getattr(c, "text", "") for c in result.content).strip()

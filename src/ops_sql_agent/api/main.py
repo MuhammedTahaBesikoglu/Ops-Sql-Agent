@@ -34,6 +34,7 @@ from ops_sql_agent.api.schemas import (
 )
 from ops_sql_agent.api.service import AgentService
 from ops_sql_agent.config import Settings, get_settings
+from ops_sql_agent.observability import Tracing
 
 log = logging.getLogger(__name__)
 
@@ -44,27 +45,32 @@ STARTUP_DELAY_SECONDS = 2.0
 
 @asynccontextmanager
 async def production_service(settings: Settings | None = None) -> AsyncIterator[AgentService]:
-    """Real dependencies: LLM from LLM_MODEL, MCP over HTTP, Postgres checkpointer."""
+    """Real dependencies: LLM from LLM_MODEL, MCP over HTTP, Postgres checkpointer, Langfuse."""
     settings = settings or get_settings()
+    tracing = Tracing.from_settings(settings)
 
     def db_factory() -> AbstractAsyncContextManager[MCPDatabase]:
-        return MCPDatabase.connect(settings.mcp_server_url, timeout_seconds=60)
+        return MCPDatabase.connect(settings.mcp_server_url, timeout_seconds=60, tracing=tracing)
 
-    reference_date = await _with_retries(
-        "MCP server", lambda: _reference_date(db_factory, settings)
-    )
-    with postgres_checkpointer(settings) as saver:
-        yield AgentService(
-            llm=LangChainAgentLLM(build_chat_model(settings)),
-            db_factory=db_factory,
-            checkpointer=saver,
-            settings=settings,
-            reference_date=reference_date,
-            extra_checks={
-                "checkpointer": partial(check_checkpointer, saver),
-                "llm": partial(check_llm, settings),
-            },
+    try:
+        reference_date = await _with_retries(
+            "MCP server", lambda: _reference_date(db_factory, settings)
         )
+        with postgres_checkpointer(settings) as saver:
+            yield AgentService(
+                llm=LangChainAgentLLM(build_chat_model(settings)),
+                db_factory=db_factory,
+                checkpointer=saver,
+                settings=settings,
+                reference_date=reference_date,
+                extra_checks={
+                    "checkpointer": partial(check_checkpointer, saver),
+                    "llm": partial(check_llm, settings),
+                },
+                tracing=tracing,
+            )
+    finally:
+        tracing.shutdown()
 
 
 def create_app(service_factory: ServiceFactory = production_service) -> FastAPI:

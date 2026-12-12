@@ -31,6 +31,7 @@ from ops_sql_agent.api.schemas import (
     ThreadHistory,
 )
 from ops_sql_agent.config import Settings
+from ops_sql_agent.observability import Tracing
 
 log = logging.getLogger(__name__)
 
@@ -51,7 +52,10 @@ class AgentService:
         settings: Settings,
         reference_date: dt.date,
         extra_checks: dict[str, HealthCheck] | None = None,
+        tracing: Tracing | None = None,
     ) -> None:
+        """`tracing` must be the same object `db_factory` gives its MCP sessions."""
+        self._tracing = tracing or Tracing.disabled()
         self._llm = llm
         self._db_factory = db_factory
         self._settings = settings
@@ -116,6 +120,8 @@ class AgentService:
                 reference_date=self._reference_date,
                 settings=self._settings,
                 graph=self._graph,
+                tracing=self._tracing,
+                trace_tags=["api"],
             )
 
     def _state_reader(self) -> Agent:

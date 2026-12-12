@@ -94,6 +94,10 @@ services:
       MAX_SQL_ATTEMPTS: ${MAX_SQL_ATTEMPTS:-3}
       MAX_ROWS: ${MAX_ROWS:-200}
       MAX_ESCALATIONS: ${MAX_ESCALATIONS:-200}
+      # Langfuse tracing; empty keys = disabled (a warning is logged)
+      LANGFUSE_PUBLIC_KEY: ${LANGFUSE_PUBLIC_KEY:-}
+      LANGFUSE_SECRET_KEY: ${LANGFUSE_SECRET_KEY:-}
+      LANGFUSE_HOST: ${LANGFUSE_HOST:-}
     ports:
       - "127.0.0.1:8000:8000"
     depends_on:

@@ -31,6 +31,7 @@ from ops_sql_agent.agent.llm import LangChainAgentLLM, build_chat_model
 from ops_sql_agent.agent.mcp_client import MCPDatabase, MCPTarget, stdio_target
 from ops_sql_agent.agent.runtime import Agent, AgentRun, resolve_reference_date
 from ops_sql_agent.config import get_settings
+from ops_sql_agent.observability import Tracing
 
 
 def format_table(columns: list[str], rows: list[list[Any]], limit: int) -> str:
@@ -95,17 +96,23 @@ def ask_decision(approver: str) -> dict[str, Any] | None:
 async def main_async(args: argparse.Namespace, target: MCPTarget) -> int:
     settings = get_settings()
     llm = LangChainAgentLLM(build_chat_model(settings))
-    with postgres_checkpointer(settings) as checkpointer:
-        async with MCPDatabase.connect(target) as db:
-            reference_date = await resolve_reference_date(db, settings)
-            agent = Agent(
-                llm=llm,
-                db=db,
-                reference_date=reference_date,
-                settings=settings,
-                checkpointer=checkpointer,
-            )
-            return await _dispatch(agent, args)
+    tracing = Tracing.from_settings(settings)
+    try:
+        with postgres_checkpointer(settings) as checkpointer:
+            async with MCPDatabase.connect(target, tracing=tracing) as db:
+                reference_date = await resolve_reference_date(db, settings)
+                agent = Agent(
+                    llm=llm,
+                    db=db,
+                    reference_date=reference_date,
+                    settings=settings,
+                    checkpointer=checkpointer,
+                    tracing=tracing,
+                    trace_tags=["cli"],
+                )
+                return await _dispatch(agent, args)
+    finally:
+        tracing.shutdown()  # a short-lived process must flush before it exits
 
 
 async def _dispatch(agent: Agent, args: argparse.Namespace) -> int:
