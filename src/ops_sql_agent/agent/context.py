@@ -8,9 +8,9 @@ from __future__ import annotations
 
 import datetime as dt
 from dataclasses import dataclass
-from typing import Any, Protocol
+from typing import Annotated, Any, Literal, Protocol
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field, StrictBool, StringConstraints
 
 from ops_sql_agent.agent.state import Intent
 
@@ -51,6 +51,39 @@ class SQLDraft(BaseModel):
     sql: str = Field(description="Tek bir PostgreSQL SELECT sorgusu")
 
 
+Priority = Literal["low", "medium", "high"]
+
+
+class ActionDraft(BaseModel):
+    """Escalation details the LLM extracts from a write request (shown to the human)."""
+
+    reason: str = Field(
+        min_length=1,
+        max_length=500,
+        description="Eskalasyon sebebi: kısa, olgusal Türkçe cümle (ör. 'Ağustos 2018 "
+        "siparişi, tahmini teslim tarihini 7 günden fazla aştı').",
+    )
+    priority: Priority = Field(
+        default="medium",
+        description="Kullanıcı belirtmediyse medium. 'acil', 'kritik' gibi ifadeler: high.",
+    )
+
+
+class ApprovalDecision(BaseModel):
+    """The human's answer to an approval request (`Command(resume=...)` payload).
+
+    Strict on purpose: only the JSON boolean `true` approves; "yes", 1 or "true" are invalid.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    approved: StrictBool
+    approved_by: Annotated[
+        str, StringConstraints(strip_whitespace=True, min_length=1, max_length=100)
+    ]
+    note: Annotated[str, StringConstraints(strip_whitespace=True, max_length=500)] | None = None
+
+
 class DatabasePort(Protocol):
     """What the agent needs from the MCP database server."""
 
@@ -58,6 +91,9 @@ class DatabasePort(Protocol):
     async def describe_table(self, table: str) -> dict[str, Any]: ...
     async def business_definitions(self) -> dict[str, Any]: ...
     async def run_select(self, sql: str, max_rows: int) -> dict[str, Any]: ...
+    async def create_escalation(
+        self, order_id: str, reason: str, priority: str, approved_by: str
+    ) -> dict[str, Any]: ...
 
 
 class AgentLLM(Protocol):
@@ -79,6 +115,7 @@ class AgentLLM(Protocol):
         error: str,
     ) -> SQLDraft: ...
     async def answer(self, question: str, result: dict[str, Any]) -> str: ...
+    async def draft_action(self, question: str, record_count: int) -> ActionDraft: ...
 
 
 @dataclass(frozen=True)
@@ -91,3 +128,5 @@ class AgentContext:
     max_rows: int = 200
     answer_rows: int = 30
     """How many result rows the answer prompt sees."""
+    max_escalations: int = 200
+    """Upper bound on records one approved action may create."""

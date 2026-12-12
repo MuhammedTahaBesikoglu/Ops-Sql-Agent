@@ -3,10 +3,11 @@
 from __future__ import annotations
 
 import datetime as dt
+import re
 from dataclasses import dataclass, field
 from typing import Any
 
-from ops_sql_agent.agent.context import RouteDecision, SQLDraft, ToolCallError
+from ops_sql_agent.agent.context import ActionDraft, RouteDecision, SQLDraft, ToolCallError
 
 TABLES = [
     {"table": "olist.orders", "description": "Siparişler", "row_count_estimate": 99441},
@@ -24,6 +25,10 @@ class FakeLLM:
     sqls: list[str] = field(default_factory=lambda: ["SELECT count(*) AS n FROM olist.orders"])
     answer_text: str = "Toplam 99441 sipariş var."
     fail_route: bool = False
+    action: ActionDraft = field(
+        default_factory=lambda: ActionDraft(reason="7 günden fazla gecikme", priority="high")
+    )
+    fail_action: bool = False
     calls: list[tuple[str, dict[str, Any]]] = field(default_factory=list)
 
     async def route(self, question: str, reference_date: dt.date | None = None) -> RouteDecision:
@@ -49,6 +54,12 @@ class FakeLLM:
         self.calls.append(("answer", {"result": result}))
         return self.answer_text
 
+    async def draft_action(self, question: str, record_count: int) -> ActionDraft:
+        self.calls.append(("draft_action", {"record_count": record_count}))
+        if self.fail_action:
+            raise ValueError("model returned garbage")
+        return self.action
+
     def called(self, name: str) -> int:
         return sum(1 for n, _ in self.calls if n == name)
 
@@ -61,6 +72,11 @@ class FakeDB:
     executed: list[str] = field(default_factory=list)
     tables: list[dict[str, Any]] = field(default_factory=lambda: TABLES)
     relationships: list[str] = field(default_factory=list)
+    escalated: set[str] = field(default_factory=set)
+    """order_ids that already have an escalation before the test starts."""
+    created: list[dict[str, Any]] = field(default_factory=list)
+    fail_create_after: int | None = None
+    fail_escalation_check: bool = False
 
     async def list_tables(self) -> list[dict[str, Any]]:
         return self.tables
@@ -85,11 +101,36 @@ class FakeDB:
         }
 
     async def run_select(self, sql: str, max_rows: int) -> dict[str, Any]:
+        if "FROM ops.escalations" in sql:
+            return self._escalation_check(sql)
         self.executed.append(sql)
         outcome = self.results.get(sql, f'column "x" does not exist ({sql})')
         if isinstance(outcome, str):
             raise ToolCallError("run_select", outcome)
         return outcome
+
+    async def create_escalation(
+        self, order_id: str, reason: str, priority: str, approved_by: str
+    ) -> dict[str, Any]:
+        if self.fail_create_after is not None and len(self.created) >= self.fail_create_after:
+            raise ToolCallError("create_escalation", "Database is unavailable right now")
+        record = {
+            "id": 100 + len(self.created),
+            "order_id": order_id,
+            "reason": reason,
+            "priority": priority,
+            "approved_by": approved_by,
+        }
+        self.created.append(record)
+        return {**record, "status": "created"}
+
+    def _escalation_check(self, sql: str) -> dict[str, Any]:
+        """Answers the agent's 'which of these orders already have an escalation?' query."""
+        if self.fail_escalation_check:
+            raise ToolCallError("run_select", "statement timeout")
+        wanted = set(re.findall(r"'([^']*)'", sql))
+        have = self.escalated | {r["order_id"] for r in self.created}
+        return result(["order_id"], [[o] for o in sorted(wanted & have)])
 
 
 def result(columns: list[str], rows: list[list[Any]], truncated: bool = False) -> dict[str, Any]:

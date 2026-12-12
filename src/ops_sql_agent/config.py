@@ -37,6 +37,8 @@ class Settings(BaseSettings):
     postgres_admin_password: SecretStr = SecretStr("")
     agent_reader_password: SecretStr = SecretStr("")
     agent_writer_password: SecretStr = SecretStr("")
+    # LangGraph checkpointer role: owns only the agent_state schema (db/init/04_agent_state.sql)
+    agent_state_password: SecretStr = SecretStr("")
 
     # MCP
     mcp_server_url: str = "http://localhost:8001/mcp"
@@ -51,6 +53,8 @@ class Settings(BaseSettings):
     reference_date: date | None = None
     max_sql_attempts: int = Field(default=3, ge=1)
     max_rows: int = Field(default=200, ge=1, le=1000)
+    # Upper bound on records one approved action may create; larger plans are refused.
+    max_escalations: int = Field(default=200, ge=1, le=1000)
 
     # Langfuse
     langfuse_public_key: str | None = None

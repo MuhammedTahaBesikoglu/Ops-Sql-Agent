@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import re
 from typing import Any
 
 from langchain_core.messages import AIMessage, HumanMessage
@@ -10,7 +11,7 @@ from langgraph.runtime import Runtime
 
 from ops_sql_agent.agent.context import AgentContext, ToolCallError
 from ops_sql_agent.agent.grounding import ungrounded_numbers
-from ops_sql_agent.agent.prompts import build_schema_context
+from ops_sql_agent.agent.prompts import WRITE_TARGETS_QUESTION, build_schema_context
 from ops_sql_agent.agent.schema_selection import (
     invalid_join_conditions,
     join_keys_text,
@@ -36,9 +37,12 @@ DATASET_YEARS = (2016, 2017, 2018)
 """Mentioned in the system prompt, so the answer may repeat them."""
 
 WRITE_NOT_SUPPORTED = (
-    "Bu bir yazma/aksiyon isteği. Bu sürümde agent sadece okuma yapabiliyor; onaylı "
-    "eskalasyon kaydı açma bir sonraki aşamada eklenecek."
+    "Bu bir yazma isteği, ama yapabildiğim tek yazma işlemi onayınla eskalasyon kaydı açmak. "
+    "Kayıt silme veya değiştirme desteklenmiyor. Örnek: \"Ağustos 2018'de 7 günden fazla "
+    'geciken siparişler için eskalasyon kaydı aç."'
 )
+ESCALATION_KEYWORDS = ("eskalasyon", "escalat")
+_UNSUPPORTED_WRITE_RE = re.compile(r"\b(sil|kaldır|güncelle|değiştir|düzenle|update|delete)\w*")
 OUT_OF_SCOPE_DEFAULT = (
     "Bu istek, sipariş ve operasyon veritabanıyla ilgili değil ya da güvenlik kuralları gereği "
     "yerine getirilemiyor. Siparişler, teslimatlar, satıcılar, ürünler, ödemeler veya yorumlar "
@@ -64,6 +68,8 @@ async def route(state: AgentState, runtime: Runtime[AgentContext]) -> dict[str, 
         "attempts": 0,
         "result": None,
         "pending_action": None,
+        "approval": None,
+        "write_result": None,
         "final_answer": None,
         "answer_grounded": None,
     }
@@ -76,6 +82,8 @@ async def route(state: AgentState, runtime: Runtime[AgentContext]) -> dict[str, 
 
     if intent == "read":
         return {**reset, "intent": "read"}
+    if intent == "write" and is_supported_write(question):
+        return {**reset, "intent": "write"}
     answer = {
         "write": WRITE_NOT_SUPPORTED,
         "out_of_scope": reply or OUT_OF_SCOPE_DEFAULT,
@@ -122,7 +130,7 @@ async def generate_sql(state: AgentState, runtime: Runtime[AgentContext]) -> dic
     ctx = runtime.context
     try:
         draft = await ctx.llm.generate_sql(
-            state["question"], state["schema_context"] or "", ctx.reference_date
+            sql_question(state), state["schema_context"] or "", ctx.reference_date
         )
     except Exception as exc:  # noqa: BLE001 - malformed model output counts as a failed attempt
         log.warning("generate_sql failed", exc_info=True)
@@ -140,7 +148,7 @@ async def execute_sql(state: AgentState, runtime: Runtime[AgentContext]) -> dict
     if bad := invalid_join_conditions(state["sql"] or "", joins):
         return {"attempts": attempts, "sql_error": _join_error(bad, state), "result": None}
     try:
-        result = await ctx.db.run_select(state["sql"] or "", ctx.max_rows)
+        result = await ctx.db.run_select(state["sql"] or "", _row_limit(state, ctx))
     except ToolCallError as exc:
         return {"attempts": attempts, "sql_error": exc.message, "result": None}
     return {"attempts": attempts, "sql_error": None, "result": result}
@@ -151,7 +159,7 @@ async def fix_sql(state: AgentState, runtime: Runtime[AgentContext]) -> dict[str
     ctx = runtime.context
     try:
         draft = await ctx.llm.fix_sql(
-            state["question"],
+            sql_question(state),
             state["schema_context"] or "",
             ctx.reference_date,
             state.get("sql") or "",
@@ -198,18 +206,41 @@ async def answer(state: AgentState, runtime: Runtime[AgentContext]) -> dict[str,
 
 
 def after_route(state: AgentState) -> str:
-    return "explore_schema" if state.get("intent") == "read" else "end"
+    """Continue only if route did not already answer (refusals set final_answer)."""
+    if state.get("final_answer") is None and state.get("intent") in ("read", "write"):
+        return "explore_schema"
+    return "end"
 
 
 def after_execute(state: AgentState, max_attempts: int) -> str:
     if state.get("result") is not None:
-        return "answer"
+        return "propose_action" if state.get("intent") == "write" else "answer"
     if state.get("attempts", 0) >= max_attempts:
         return "answer"  # gives up honestly
     return "fix_sql"
 
 
 # --- helpers --------------------------------------------------------------------------------
+
+
+def is_supported_write(question: str) -> bool:
+    """Only escalation creation is supported; deletes/updates are refused up front."""
+    q = question.casefold()
+    return any(k in q for k in ESCALATION_KEYWORDS) and not _UNSUPPORTED_WRITE_RE.search(q)
+
+
+def sql_question(state: AgentState) -> str:
+    """What the SQL prompts see: write requests become 'find the affected orders'."""
+    if state.get("intent") == "write":
+        return WRITE_TARGETS_QUESTION.format(question=state["question"])
+    return state["question"]
+
+
+def _row_limit(state: AgentState, ctx: AgentContext) -> int:
+    """Write plans fetch one row more than allowed, so an oversized plan is detectable."""
+    if state.get("intent") == "write":
+        return min(ctx.max_escalations + 1, 1000)
+    return ctx.max_rows
 
 
 def _final(text: str, grounded: bool | None) -> dict[str, Any]:

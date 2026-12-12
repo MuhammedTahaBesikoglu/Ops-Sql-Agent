@@ -28,6 +28,11 @@ class AgentState(TypedDict, total=False):
     result: dict[str, Any] | None
     """run_select output: sql, columns, rows, row_count, truncated, limit."""
     pending_action: dict[str, Any] | None
+    """Write plan awaiting human approval: order_ids, count, reason, priority, sql."""
+    approval: dict[str, Any] | None
+    """The human's decision (ApprovalDecision as a dict), kept in the checkpoint as a record."""
+    write_result: dict[str, Any] | None
+    """What create_escalations did: created ids, skipped order_ids, error."""
     final_answer: str | None
     answer_grounded: bool | None
     """False if the LLM answer contained numbers not found in the result (fallback used)."""
