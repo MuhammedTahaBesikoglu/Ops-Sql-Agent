@@ -14,7 +14,8 @@ Full spec: `../ops-sql-agent-spec.md`. Implement phases (spec §14) in order; st
 ## Commands
 - Install: `uv sync`
 - DB: `docker compose up -d db`
-- Tests: `uv run pytest`
+- Load data: `uv run python scripts/load_olist.py` (idempotent; re-run after `docker compose down -v`)
+- Tests: `uv run pytest` (`-m "not integration"` to skip DB tests)
 - Lint/format: `uv run ruff check .` / `uv run ruff format .`
 - Hooks: `uv run pre-commit install`
 

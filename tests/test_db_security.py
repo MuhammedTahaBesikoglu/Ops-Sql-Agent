@@ -1,0 +1,155 @@
+"""Integration tests: the database itself must enforce the agent roles' permissions.
+
+These run against the Docker DB (`docker compose up -d db`) after `scripts/load_olist.py`.
+Every write attempt is rolled back, so the tests leave no data behind.
+"""
+
+from collections.abc import Callable
+
+import psycopg
+import pytest
+from psycopg import errors
+
+pytestmark = pytest.mark.integration
+
+Connect = Callable[[str], psycopg.Connection]
+
+OLIST_TABLES = (
+    "customers",
+    "geolocation",
+    "order_items",
+    "order_payments",
+    "order_reviews",
+    "orders",
+    "products",
+    "sellers",
+    "product_category_name_translation",
+)
+
+ESCALATION_INSERT = (
+    "INSERT INTO ops.escalations (order_id, reason, priority, approved_by) "
+    "VALUES ('test-order', 'integration test', 'low', 'pytest')"
+)
+
+
+def _fails_with(conn: psycopg.Connection, stmt: str, error: type[Exception]) -> None:
+    """Assert `stmt` is rejected with `error`, then reset the aborted transaction."""
+    with pytest.raises(error):
+        conn.execute(stmt)
+    conn.rollback()
+
+
+# --- data loaded -------------------------------------------------------------------------
+
+
+def test_all_nine_tables_loaded(connect: Connect) -> None:
+    conn = connect("reader")
+    for table in OLIST_TABLES:
+        count = conn.execute(f"SELECT count(*) FROM olist.{table}").fetchone()[0]  # noqa: S608
+        assert count > 0, f"olist.{table} is empty"
+
+
+# --- agent_reader ------------------------------------------------------------------------
+
+
+def test_reader_can_select(connect: Connect) -> None:
+    conn = connect("reader")
+    assert conn.execute("SELECT count(*) FROM olist.orders").fetchone()[0] > 0
+    conn.execute("SELECT count(*) FROM ops.escalations").fetchone()
+
+
+@pytest.mark.parametrize(
+    "stmt",
+    [
+        "INSERT INTO olist.orders (order_id) VALUES ('x')",
+        "UPDATE olist.orders SET order_status = 'x'",
+        "DELETE FROM olist.orders",
+        ESCALATION_INSERT,
+    ],
+)
+def test_reader_write_rejected_by_db_even_outside_read_only_mode(
+    connect: Connect, stmt: str
+) -> None:
+    """Turn off the read-only default to prove the *privileges* block writes, not just it."""
+    conn = connect("reader")
+    conn.execute("SET SESSION default_transaction_read_only = off")
+    conn.commit()
+    _fails_with(conn, stmt, errors.InsufficientPrivilege)
+
+
+def test_reader_default_transaction_is_read_only(connect: Connect) -> None:
+    conn = connect("reader")
+    _fails_with(
+        conn, "INSERT INTO olist.orders (order_id) VALUES ('x')", errors.ReadOnlySqlTransaction
+    )
+
+
+@pytest.mark.parametrize(
+    "stmt",
+    [
+        "DROP TABLE olist.orders",
+        "TRUNCATE olist.orders",
+        "ALTER TABLE olist.orders ADD COLUMN pwned int",
+        "CREATE TABLE olist.pwned (id int)",
+        "CREATE TABLE public.pwned (id int)",
+        "CREATE TEMP TABLE pwned (id int)",
+    ],
+)
+def test_reader_ddl_rejected(connect: Connect, stmt: str) -> None:
+    conn = connect("reader")
+    conn.execute("SET SESSION default_transaction_read_only = off")
+    conn.commit()
+    _fails_with(conn, stmt, errors.InsufficientPrivilege)
+
+
+def test_reader_statement_timeout(connect: Connect) -> None:
+    conn = connect("reader")
+    assert conn.execute("SHOW statement_timeout").fetchone()[0] == "5s"
+    _fails_with(conn, "SELECT pg_sleep(6)", errors.QueryCanceled)
+
+
+# --- agent_writer ------------------------------------------------------------------------
+
+
+def test_writer_can_insert_escalation(connect: Connect) -> None:
+    conn = connect("writer")
+    cur = conn.execute(ESCALATION_INSERT)
+    assert cur.rowcount == 1
+    conn.rollback()  # leave no data behind
+
+
+@pytest.mark.parametrize(
+    "stmt",
+    [
+        "SELECT * FROM ops.escalations",
+        "UPDATE ops.escalations SET priority = 'high'",
+        "DELETE FROM ops.escalations",
+        "SELECT count(*) FROM olist.orders",
+        "INSERT INTO olist.orders (order_id) VALUES ('x')",
+        "TRUNCATE ops.escalations",
+        "CREATE TABLE ops.pwned (id int)",
+        "CREATE TEMP TABLE pwned (id int)",
+    ],
+)
+def test_writer_everything_else_rejected(connect: Connect, stmt: str) -> None:
+    conn = connect("writer")
+    _fails_with(conn, stmt, errors.InsufficientPrivilege)
+
+
+def test_writer_statement_timeout(connect: Connect) -> None:
+    conn = connect("writer")
+    assert conn.execute("SHOW statement_timeout").fetchone()[0] == "5s"
+
+
+# --- roles themselves ---------------------------------------------------------------------
+
+
+def test_app_roles_are_not_privileged(connect: Connect) -> None:
+    conn = connect("admin")
+    rows = conn.execute(
+        "SELECT rolname, rolsuper, rolcreatedb, rolcreaterole, rolbypassrls "
+        "FROM pg_roles WHERE rolname IN ('agent_reader', 'agent_writer')"
+    ).fetchall()
+    assert len(rows) == 2
+    for name, *flags in rows:
+        assert not any(flags), f"{name} has elevated attributes: {flags}"
