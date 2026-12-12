@@ -16,6 +16,7 @@ Safety properties:
 from __future__ import annotations
 
 import logging
+import re
 from typing import Any
 
 from langchain_core.messages import AIMessage
@@ -23,12 +24,20 @@ from langgraph.runtime import Runtime
 from langgraph.types import interrupt
 from sqlglot import exp
 
-from ops_sql_agent.agent.context import ActionDraft, AgentContext, ApprovalDecision, ToolCallError
+from ops_sql_agent.agent.context import (
+    AgentContext,
+    ApprovalDecision,
+    Priority,
+    ToolCallError,
+)
 from ops_sql_agent.agent.state import AgentState
 
 log = logging.getLogger(__name__)
 
 ACTION = "create_escalation"
+MAX_REASON_CHARS = 500
+_HIGH_RE = re.compile(r"\b(acil|kritik|urgent)\w*|\byüksek\s+öncelik|\bhigh\s+priority")
+_LOW_RE = re.compile(r"\bdüşük\s+öncelik|\blow\s+priority")
 PREVIEW_IDS = 10
 CHECK_CHUNK = 200
 """Order ids per duplicate-check query (keeps the SQL well under the validator's size limit)."""
@@ -76,19 +85,13 @@ async def propose_action(state: AgentState, runtime: Runtime[AgentContext]) -> d
             "yeni kayıt açılmadı."
         )
 
-    try:
-        draft = await ctx.llm.draft_action(state["question"], len(targets))
-    except Exception:  # noqa: BLE001 - the human still reviews the fallback before anything runs
-        log.warning("draft_action failed; using the request as the reason", exc_info=True)
-        draft = ActionDraft(reason=state["question"].strip()[:500] or "-", priority="medium")
-
     plan = {
         "action": ACTION,
         "order_ids": targets,
         "count": len(targets),
         "skipped_existing": skipped,
-        "reason": draft.reason.strip(),
-        "priority": draft.priority,
+        "reason": escalation_reason(state["question"]),
+        "priority": infer_priority(state["question"]),
         "sql": result.get("sql") or state.get("sql"),
         "question": state["question"],
     }
@@ -170,6 +173,26 @@ def after_approval(state: AgentState) -> str:
 
 
 # --- helpers ---------------------------------------------------------------------------------
+
+
+def escalation_reason(question: str) -> str:
+    """The reason stored on each record: the user's own request, verbatim (nothing invented).
+
+    An LLM-drafted reason was tried; with small models it produced confusing text that would
+    have been written to every record. The approver sees this text before approving.
+    """
+    text = " ".join(question.split())
+    return f"Talep: {text}"[:MAX_REASON_CHARS]
+
+
+def infer_priority(question: str) -> Priority:
+    """Priority from the request's own words; medium unless the user said otherwise."""
+    q = question.casefold()
+    if _HIGH_RE.search(q):
+        return "high"
+    if _LOW_RE.search(q):
+        return "low"
+    return "medium"
 
 
 async def already_escalated(ctx: AgentContext, order_ids: list[str]) -> set[str]:

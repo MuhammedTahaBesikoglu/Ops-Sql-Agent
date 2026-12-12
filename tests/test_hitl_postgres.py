@@ -91,7 +91,7 @@ async def test_pending_approval_survives_restart_and_approval_writes(connect, cl
 
     rows = _escalations(connect)
     assert [r[0] for r in rows] == plan["order_ids"]
-    assert {r[1:] for r in rows} == {("7 günden fazla gecikme", "high", APPROVER, "ops-sql-agent")}
+    assert {r[1:] for r in rows} == {(f"Talep: {QUESTION}", "medium", APPROVER, "ops-sql-agent")}
     assert run.state["write_result"]["created_ids"]
     assert f"{LIMIT} eskalasyon kaydı oluşturuldu" in run.answer
 

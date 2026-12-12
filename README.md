@@ -104,7 +104,7 @@ flowchart LR
 "Ağustos 2018'de 7 günden fazla geciken siparişler için eskalasyon kaydı aç." gibi bir istek:
 
 1. **Okuma**: aynı SQL döngüsü, etkilenecek siparişleri bulan bir `SELECT` yazar (hiçbir şey yazmadan).
-2. **propose_action**: plan hazırlanır: kaç sipariş, hangi `order_id`'ler, sebep, öncelik, kullanılan SQL. Zaten eskalasyonu olan siparişler plandan çıkarılır; plan `MAX_ESCALATIONS`'ı aşarsa istek reddedilir.
+2. **propose_action**: plan hazırlanır: kaç sipariş, hangi `order_id`'ler, kullanılan SQL. Kayda yazılacak sebep talebin kendisidir (`Talep: ...`, LLM uydurmaz); öncelik talepteki ifadelerden çıkarılır ("acil", "kritik", "yüksek öncelik" → high; "düşük öncelik" → low; yoksa medium). Zaten eskalasyonu olan siparişler plandan çıkarılır; plan `MAX_ESCALATIONS`'ı aşarsa istek reddedilir.
 3. **human_approval**: `interrupt()` ile durur. Onay `{"approved": true, "approved_by": "..."}` olmalı (pydantic, strict: `"yes"`, `1` gibi değerler geçersiz, istek beklemede kalır).
 4. **create_escalations**: sadece onaydan sonra, MCP `create_escalation` (`agent_writer` rolü) ile. Red edilirse hiçbir şey yazılmaz; karar checkpoint'te kayıtlı kalır.
 

@@ -53,7 +53,8 @@ def format_table(columns: list[str], rows: list[list[Any]], limit: int) -> str:
 def print_run(run: AgentRun, show_rows: int) -> None:
     """Human-readable output (Turkish labels)."""
     state = run.state
-    print(f"\n💬 Cevap:\n{run.answer}\n")
+    if run.answer:
+        print(f"\n💬 Cevap:\n{run.answer}\n")
     result = state.get("result")
     if state.get("sql"):
         print(f"🧾 Çalıştırılan SQL:\n{(result or {}).get('sql') or state['sql']}\n")

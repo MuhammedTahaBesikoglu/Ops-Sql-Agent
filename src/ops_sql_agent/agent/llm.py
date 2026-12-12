@@ -15,7 +15,7 @@ from langchain.chat_models import init_chat_model
 from langchain_core.language_models import BaseChatModel
 
 from ops_sql_agent.agent import prompts
-from ops_sql_agent.agent.context import ActionDraft, RouteDecision, SQLDraft, TableSelection
+from ops_sql_agent.agent.context import RouteDecision, SQLDraft, TableSelection
 from ops_sql_agent.config import Settings
 
 log = logging.getLogger(__name__)
@@ -40,7 +40,6 @@ class LangChainAgentLLM:
         self._route = model.with_structured_output(RouteDecision)
         self._tables = model.with_structured_output(TableSelection)
         self._sql = model.with_structured_output(SQLDraft)
-        self._action = model.with_structured_output(ActionDraft)
 
     async def route(self, question: str, reference_date: dt.date | None = None) -> RouteDecision:
         system = prompts.ROUTE_SYSTEM.format(reference_date=_ref(reference_date))
@@ -85,11 +84,6 @@ class LangChainAgentLLM:
         system = prompts.ANSWER_SYSTEM.format(reference_date="-")
         message = await self._model.ainvoke([("system", system), ("human", human)])
         return _text(message.content)
-
-    async def draft_action(self, question: str, record_count: int) -> ActionDraft:
-        system = prompts.ACTION_SYSTEM.format(reference_date="-")
-        human = prompts.ACTION_HUMAN.format(question=question, record_count=record_count)
-        return await self._action.ainvoke([("system", system), ("human", human)])
 
 
 def _sql_system(schema_context: str, reference_date: dt.date | None) -> str:

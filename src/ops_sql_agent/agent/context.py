@@ -54,21 +54,6 @@ class SQLDraft(BaseModel):
 Priority = Literal["low", "medium", "high"]
 
 
-class ActionDraft(BaseModel):
-    """Escalation details the LLM extracts from a write request (shown to the human)."""
-
-    reason: str = Field(
-        min_length=1,
-        max_length=500,
-        description="Eskalasyon sebebi: kısa, olgusal Türkçe cümle (ör. 'Ağustos 2018 "
-        "siparişi, tahmini teslim tarihini 7 günden fazla aştı').",
-    )
-    priority: Priority = Field(
-        default="medium",
-        description="Kullanıcı belirtmediyse medium. 'acil', 'kritik' gibi ifadeler: high.",
-    )
-
-
 class ApprovalDecision(BaseModel):
     """The human's answer to an approval request (`Command(resume=...)` payload).
 
@@ -115,7 +100,6 @@ class AgentLLM(Protocol):
         error: str,
     ) -> SQLDraft: ...
     async def answer(self, question: str, result: dict[str, Any]) -> str: ...
-    async def draft_action(self, question: str, record_count: int) -> ActionDraft: ...
 
 
 @dataclass(frozen=True)

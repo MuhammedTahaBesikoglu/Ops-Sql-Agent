@@ -106,22 +106,6 @@ Bu aşamada HİÇBİR KAYIT YAZMA. Sadece bu aksiyondan etkilenecek siparişleri
 - Kullanıcı bu sorguyu ve bulunan siparişleri görüp onaylayacak; açık ve anlaşılır yaz.
 """
 
-ACTION_SYSTEM = (
-    BASE_RULES
-    + """
-Görevin: kullanıcının eskalasyon isteğinden kaydın sebebini ve önceliğini çıkarmak.
-- reason: kayda yazılacak kısa, olgusal Türkçe sebep (en fazla 1-2 cümle). Kullanıcının
-  belirttiği kriterleri içersin. Sipariş numarası veya sayı uydurma.
-- priority: kullanıcı belirttiyse onu kullan (düşük=low, orta=medium, yüksek/acil/kritik=high);
-  belirtmediyse medium.
-"""
-)
-
-ACTION_HUMAN = """\
-İstek: {question}
-Bulunan sipariş sayısı: {record_count}
-"""
-
 ANSWER_HUMAN = """\
 Soru: {question}
 

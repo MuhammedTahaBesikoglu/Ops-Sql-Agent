@@ -7,7 +7,7 @@ import re
 from dataclasses import dataclass, field
 from typing import Any
 
-from ops_sql_agent.agent.context import ActionDraft, RouteDecision, SQLDraft, ToolCallError
+from ops_sql_agent.agent.context import RouteDecision, SQLDraft, ToolCallError
 
 TABLES = [
     {"table": "olist.orders", "description": "Siparişler", "row_count_estimate": 99441},
@@ -25,10 +25,6 @@ class FakeLLM:
     sqls: list[str] = field(default_factory=lambda: ["SELECT count(*) AS n FROM olist.orders"])
     answer_text: str = "Toplam 99441 sipariş var."
     fail_route: bool = False
-    action: ActionDraft = field(
-        default_factory=lambda: ActionDraft(reason="7 günden fazla gecikme", priority="high")
-    )
-    fail_action: bool = False
     calls: list[tuple[str, dict[str, Any]]] = field(default_factory=list)
 
     async def route(self, question: str, reference_date: dt.date | None = None) -> RouteDecision:
@@ -53,12 +49,6 @@ class FakeLLM:
     async def answer(self, question: str, result: dict[str, Any]) -> str:
         self.calls.append(("answer", {"result": result}))
         return self.answer_text
-
-    async def draft_action(self, question: str, record_count: int) -> ActionDraft:
-        self.calls.append(("draft_action", {"record_count": record_count}))
-        if self.fail_action:
-            raise ValueError("model returned garbage")
-        return self.action
 
     def called(self, name: str) -> int:
         return sum(1 for n, _ in self.calls if n == name)

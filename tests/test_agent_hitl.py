@@ -49,7 +49,7 @@ async def test_write_request_pauses_for_approval_and_writes_nothing() -> None:
     plan = run.approval_request["action"]
     assert plan["order_ids"] == IDS
     assert plan["count"] == 3
-    assert plan["priority"] == "high"
+    assert plan["priority"] == "medium"  # the request names no priority
     assert plan["sql"] == "SELECT ..."  # the validated SQL from run_select
     assert "3 sipariş için eskalasyon kaydı açılacak" in run.approval_request["message"]
     assert run.state["final_answer"] is None
@@ -66,7 +66,7 @@ async def test_approval_writes_one_escalation_per_order() -> None:
     run = await agent.resume("t1", APPROVE)
     assert [r["order_id"] for r in db.created] == IDS
     assert {r["approved_by"] for r in db.created} == {"ayse"}
-    assert {r["reason"] for r in db.created} == {"7 günden fazla gecikme"}
+    assert {r["reason"] for r in db.created} == {f"Talep: {QUESTION}"}
     assert run.state["write_result"]["created_ids"] == [100, 101, 102]
     assert "3 eskalasyon kaydı oluşturuldu (id: 100–102" in run.answer
     assert not run.awaiting_approval
@@ -185,13 +185,12 @@ async def test_failed_duplicate_check_stops_before_approval() -> None:
     assert "kontrol edilemedi" in run.answer
 
 
-async def test_draft_failure_falls_back_to_the_request_text() -> None:
+async def test_reason_is_the_request_itself() -> None:
     llm, db = write_setup()
-    llm.fail_action = True
-    run = await make_agent(llm, db).ask(QUESTION, thread_id="t1")
-    plan = run.approval_request["action"]
-    assert plan["reason"] == QUESTION
-    assert plan["priority"] == "medium"
+    question = "  Geciken   siparişler için\neskalasyon aç "
+    run = await make_agent(llm, db).ask(question, thread_id="t1")
+    reason = run.approval_request["action"]["reason"]
+    assert reason == "Talep: Geciken siparişler için eskalasyon aç"
 
 
 async def test_partial_failure_reports_what_was_written() -> None:
@@ -262,3 +261,20 @@ async def test_graph_without_checkpointer_stops_at_the_interrupt() -> None:
     assert out["__interrupt__"][0].value["type"] == "approval_request"
     assert out.get("final_answer") is None
     assert db.created == []
+
+
+@pytest.mark.parametrize(
+    ("question", "priority"),
+    [
+        (QUESTION, "medium"),
+        ("Acil: geciken siparişler için eskalasyon aç", "high"),
+        ("Kritik gecikmeler için eskalasyon kaydı aç", "high"),
+        ("Yüksek öncelikli eskalasyon kaydı aç", "high"),
+        ("Düşük öncelikle eskalasyon kaydı aç", "low"),
+        ("Yüksek tutarlı geciken siparişler için eskalasyon aç", "medium"),
+    ],
+)
+def test_priority_comes_from_the_request_not_the_model(question: str, priority: str) -> None:
+    from ops_sql_agent.agent.actions import infer_priority
+
+    assert infer_priority(question) == priority
