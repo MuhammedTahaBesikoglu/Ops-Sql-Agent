@@ -35,11 +35,12 @@ def db_available() -> None:
 
 @pytest.fixture
 def connect(db_available: None) -> Iterator[Callable[[str], psycopg.Connection]]:
-    """Factory: connect('reader' | 'writer' | 'admin'). Connections are closed afterwards."""
+    """Factory: connect('reader' | 'writer' | 'state' | 'admin'); closed afterwards."""
     s = get_settings()
     credentials = {
         "reader": ("agent_reader", s.agent_reader_password.get_secret_value()),
         "writer": ("agent_writer", s.agent_writer_password.get_secret_value()),
+        "state": ("agent_state", s.agent_state_password.get_secret_value()),
         "admin": (s.postgres_admin_user, s.postgres_admin_password.get_secret_value()),
     }
     opened: list[psycopg.Connection] = []

@@ -10,6 +10,7 @@ services:
       # Consumed by db/init scripts (Phase 1) to create the app roles.
       AGENT_READER_PASSWORD: ${AGENT_READER_PASSWORD:?AGENT_READER_PASSWORD must be set in .env}
       AGENT_WRITER_PASSWORD: ${AGENT_WRITER_PASSWORD:?AGENT_WRITER_PASSWORD must be set in .env}
+      AGENT_STATE_PASSWORD: ${AGENT_STATE_PASSWORD:?AGENT_STATE_PASSWORD must be set in .env}
     ports:
       - "${POSTGRES_PORT:-5432}:5432"
     volumes:

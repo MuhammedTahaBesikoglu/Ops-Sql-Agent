@@ -183,6 +183,9 @@ def test_rejects_locking_clauses(sql: str) -> None:
         "SELECT (SELECT count(*) FROM pg_catalog.pg_class) FROM olist.orders",
         "SELECT * FROM olist.orders WHERE order_id IN (SELECT usename FROM pg_catalog.pg_user)",
         "SELECT pg_catalog.pg_roles.rolname FROM olist.orders",
+        # the checkpointer's schema (conversation state) is never readable through run_select
+        "SELECT * FROM agent_state.checkpoints",
+        "SELECT * FROM olist.orders o JOIN agent_state.checkpoint_writes w ON true",
     ],
 )
 def test_rejects_forbidden_schemas(sql: str) -> None:

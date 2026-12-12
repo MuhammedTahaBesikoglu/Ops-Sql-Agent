@@ -158,8 +158,45 @@ def test_app_roles_are_not_privileged(connect: Connect) -> None:
     conn = connect("admin")
     rows = conn.execute(
         "SELECT rolname, rolsuper, rolcreatedb, rolcreaterole, rolbypassrls "
-        "FROM pg_roles WHERE rolname IN ('agent_reader', 'agent_writer')"
+        "FROM pg_roles WHERE rolname IN ('agent_reader', 'agent_writer', 'agent_state')"
     ).fetchall()
-    assert len(rows) == 2
+    assert len(rows) == 3
     for name, *flags in rows:
         assert not any(flags), f"{name} has elevated attributes: {flags}"
+
+
+# --- agent_state (LangGraph checkpointer) ---------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "stmt",
+    [
+        "SELECT * FROM olist.orders LIMIT 1",
+        "SELECT * FROM ops.escalations LIMIT 1",
+        ESCALATION_INSERT,
+        "CREATE TABLE public.x (id int)",
+        "CREATE TABLE olist.x (id int)",
+    ],
+)
+def test_state_role_cannot_touch_business_data(connect: Connect, stmt: str) -> None:
+    _fails_with(connect("state"), stmt, errors.InsufficientPrivilege)
+
+
+def test_state_role_works_only_in_its_own_schema(connect: Connect) -> None:
+    conn = connect("state")
+    assert conn.execute("SHOW search_path").fetchone()[0] == "agent_state"
+    assert conn.execute("SHOW statement_timeout").fetchone()[0] == "5s"
+    conn.execute("CREATE TABLE pytest_probe (id int)")  # lands in agent_state; rolled back
+    schema = conn.execute(
+        "SELECT table_schema FROM information_schema.tables WHERE table_name = 'pytest_probe'"
+    ).fetchone()[0]
+    assert schema == "agent_state"
+
+
+@pytest.mark.parametrize("role", ["agent_reader", "agent_writer"])
+def test_agent_roles_cannot_see_conversation_state(connect: Connect, role: str) -> None:
+    conn = connect("admin")
+    usage = conn.execute(
+        "SELECT has_schema_privilege(%s, 'agent_state', 'USAGE')", (role,)
+    ).fetchone()[0]
+    assert usage is False
