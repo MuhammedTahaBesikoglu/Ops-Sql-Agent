@@ -2,7 +2,7 @@
 
 Türkçe soruları SQL'e çeviren, yazma işlemlerinde insan onayı isteyen MCP + LangGraph tabanlı operasyon agent'ı.
 
-> 🚧 Geliştirme aşamasında (Faz 3 — MCP server).
+> 🚧 Geliştirme aşamasında (Faz 4 — agent, sadece okuma).
 
 ## Hızlı başlangıç (geliştirme)
 
@@ -72,6 +72,32 @@ npx @modelcontextprotocol/inspector uv --directory . run python -m ops_sql_agent
 ```
 
 Sunucu `.env` ve `semantic/schema.yaml` dosyalarını proje kökünden okur; Docker DB'nin çalışıyor olması yeterlidir.
+
+## Agent (LangGraph)
+
+Açık bir `StateGraph` (hazır ReAct agent değil):
+
+```mermaid
+flowchart LR
+    S((START)) --> R[route]
+    R -->|read| E[explore_schema]
+    R -->|write / out_of_scope / clarify| X((END))
+    E --> G[generate_sql] --> EX[execute_sql]
+    EX -->|hata, deneme < 3| F[fix_sql] --> EX
+    EX -->|sonuç / 3 deneme doldu| A[answer] --> X
+```
+
+- **route**: soru okuma mı, yazma mı, kapsam dışı mı, belirsiz mi? (yapılandırılmış çıktı)
+- **explore_schema**: LLM ilgili tabloları seçer; seçim semantik katmandaki ilişkilerle deterministik olarak tamamlanır (köprü tablolar eklenir, gereksiz `geolocation` çıkarılır, `agent/schema_selection.py`). `describe_table` + `get_business_definitions` (MCP) ile şema bağlamı kurulur; JOIN anahtarları ve referans tarihinden hesaplanmış tarih aralıkları ("geçen ay" vb.) prompt'a hazır yazılır
+- **generate_sql / fix_sql**: `{reasoning, sql}`; hata mesajı (gerçek kolon listesiyle) düzeltmeye girdi olur, en fazla `MAX_SQL_ATTEMPTS` deneme
+- **answer**: Türkçe cevap *sadece* sonuçtan. Cevaptaki her sayı sonuçla karşılaştırılır (`agent/grounding.py`); kaynağı olmayan sayı varsa LLM metni atılır, şablon cevap kullanılır
+
+Agent veritabanına yalnızca MCP üzerinden erişir (resmi SDK `mcp.Client`). LLM `LLM_MODEL` ile seçilir (`init_chat_model`), ör. `ollama:qwen2:latest`.
+
+```bash
+uv run python -m ops_sql_agent.cli "2018'de en çok sipariş alan 5 eyalet hangileri?"
+uv run python -m ops_sql_agent.cli --url http://localhost:8001/mcp "..."   # çalışan MCP server'a bağlan
+```
 
 ## Veri seti
 
