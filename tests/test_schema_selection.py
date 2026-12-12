@@ -4,6 +4,7 @@ import pytest
 
 from ops_sql_agent.agent.schema_selection import (
     connect_tables,
+    invalid_join_conditions,
     join_keys_text,
     parse_relationships,
     refine_selection,
@@ -73,3 +74,58 @@ def test_refine_selection(question, chosen, must_have, must_not_have) -> None:
 def test_join_keys_text_lists_only_selected_pairs() -> None:
     text = join_keys_text(["olist.orders", "olist.customers"], JOINS)
     assert text == "- olist.orders.customer_id = olist.customers.customer_id (1:1)"
+
+
+JOINS_FOR_CHECK = parse_relationships(
+    [
+        "olist.order_items.product_id = olist.products.product_id  (N:1)",
+        "olist.order_reviews.order_id = olist.orders.order_id  (N:1)",
+        "olist.orders.customer_id = olist.customers.customer_id  (1:1)",
+        "olist.customers.customer_zip_code_prefix = olist.geolocation.geolocation_zip_code_prefix"
+        "  (N:M, önce tekilleştir)",
+    ]
+)
+
+
+@pytest.mark.parametrize(
+    ("sql", "bad"),
+    [
+        (
+            "SELECT 1 FROM olist.products p JOIN olist.order_reviews r "
+            "ON p.product_id = r.order_id",
+            ["p.product_id = r.order_id"],
+        ),
+        (
+            "SELECT 1 FROM olist.customers c JOIN olist.geolocation g "
+            "ON c.customer_id = g.geolocation_zip_code_prefix",
+            ["c.customer_id = g.geolocation_zip_code_prefix"],
+        ),
+        # known relationship with different column names, either direction
+        (
+            "SELECT 1 FROM olist.geolocation g JOIN olist.customers c "
+            "ON g.geolocation_zip_code_prefix = c.customer_zip_code_prefix",
+            [],
+        ),
+        # same-name keys and non-column predicates are not judged
+        (
+            "SELECT 1 FROM olist.orders o JOIN olist.order_reviews r "
+            "ON o.order_id = r.order_id AND r.review_score = 1",
+            [],
+        ),
+        ("SELECT 1 FROM olist.orders o JOIN olist.customers USING (customer_id)", []),
+        # CTE aliases are not judged
+        (
+            "WITH x AS (SELECT order_id AS k FROM olist.orders) "
+            "SELECT 1 FROM x JOIN olist.orders o ON x.k = o.customer_id",
+            [],
+        ),
+        ("SELEC broken", []),
+    ],
+)
+def test_invalid_join_conditions(sql: str, bad: list[str]) -> None:
+    assert invalid_join_conditions(sql, JOINS_FOR_CHECK) == bad
+
+
+def test_no_relationships_means_no_check() -> None:
+    sql = "SELECT 1 FROM olist.products p JOIN olist.order_reviews r ON p.product_id = r.order_id"
+    assert invalid_join_conditions(sql, []) == []

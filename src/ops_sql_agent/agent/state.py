@@ -19,6 +19,9 @@ class AgentState(TypedDict, total=False):
     relevant_tables: list[str]
     schema_context: str | None
     """Compact schema + business definitions text fed to the SQL prompts."""
+    join_keys: str | None
+    """Known JOIN conditions among relevant_tables (from the semantic layer)."""
+    relationships: list[str]
     sql: str | None
     sql_error: str | None
     attempts: int

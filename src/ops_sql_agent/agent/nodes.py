@@ -12,6 +12,7 @@ from ops_sql_agent.agent.context import AgentContext, ToolCallError
 from ops_sql_agent.agent.grounding import ungrounded_numbers
 from ops_sql_agent.agent.prompts import build_schema_context
 from ops_sql_agent.agent.schema_selection import (
+    invalid_join_conditions,
     join_keys_text,
     parse_relationships,
     refine_selection,
@@ -56,6 +57,8 @@ async def route(state: AgentState, runtime: Runtime[AgentContext]) -> dict[str, 
         "messages": [HumanMessage(question)],
         "relevant_tables": [],
         "schema_context": None,
+        "join_keys": None,
+        "relationships": [],
         "sql": None,
         "sql_error": None,
         "attempts": 0,
@@ -105,11 +108,12 @@ async def explore_schema(state: AgentState, runtime: Runtime[AgentContext]) -> d
         tables = [t for t in DEFAULT_TABLES if t in names]
 
     described = [await ctx.db.describe_table(t) for t in tables]
+    join_keys = join_keys_text(tables, joins) or None
     return {
         "relevant_tables": tables,
-        "schema_context": build_schema_context(
-            described, definitions, join_keys=join_keys_text(tables, joins) or None
-        ),
+        "relationships": definitions.get("relationships", []),
+        "join_keys": join_keys,
+        "schema_context": build_schema_context(described, definitions, join_keys=join_keys),
     }
 
 
@@ -132,6 +136,9 @@ async def execute_sql(state: AgentState, runtime: Runtime[AgentContext]) -> dict
     attempts = state.get("attempts", 0) + 1
     if state.get("sql_error") and not state.get("sql"):
         return {"attempts": attempts}  # nothing to run: the draft itself failed
+    joins = parse_relationships(state.get("relationships") or [])
+    if bad := invalid_join_conditions(state["sql"] or "", joins):
+        return {"attempts": attempts, "sql_error": _join_error(bad, state), "result": None}
     try:
         result = await ctx.db.run_select(state["sql"] or "", ctx.max_rows)
     except ToolCallError as exc:
@@ -207,6 +214,14 @@ def after_execute(state: AgentState, max_attempts: int) -> str:
 
 def _final(text: str, grounded: bool | None) -> dict[str, Any]:
     return {"final_answer": text, "answer_grounded": grounded, "messages": [AIMessage(text)]}
+
+
+def _join_error(bad: list[str], state: AgentState) -> str:
+    keys = state.get("join_keys") or "\n".join(f"- {r}" for r in state.get("relationships", []))
+    return (
+        f"Invalid JOIN condition(s): {'; '.join(bad)}. These columns are not related. "
+        f"Join only on these keys:\n{keys}"
+    )
 
 
 def _known_numbers(ctx: AgentContext) -> list[float]:

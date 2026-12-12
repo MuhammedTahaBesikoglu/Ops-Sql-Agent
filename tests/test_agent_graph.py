@@ -202,3 +202,16 @@ async def test_new_question_on_same_thread_resets_per_question_fields() -> None:
     assert state["sql"] is None
     assert state["attempts"] == 0
     assert len(state["messages"]) == 4  # history kept: 2 questions + 2 answers
+
+
+async def test_unrelated_join_is_rejected_before_execution_and_fixed() -> None:
+    bad = "SELECT 1 FROM olist.products p JOIN olist.order_items i ON p.product_id = i.order_id"
+    fixed = "SELECT 1 FROM olist.products p JOIN olist.order_items i ON p.product_id = i.product_id"
+    llm = FakeLLM(tables=["olist.products", "olist.order_items"], sqls=[bad, fixed])
+    db = olist_db(results={fixed: result(["n"], [[1]])})
+    state = await run(llm, db, "Ürün başına kalem sayısı?")
+    assert db.executed == [fixed]  # the bad JOIN never reached the database
+    assert state["attempts"] == 2
+    _, fix_args = next(c for c in llm.calls if c[0] == "fix_sql")
+    assert "p.product_id = i.order_id" in fix_args["error"]
+    assert "olist.order_items.product_id = olist.products.product_id" in fix_args["error"]

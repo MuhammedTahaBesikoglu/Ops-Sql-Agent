@@ -11,6 +11,10 @@ import re
 from collections import deque
 from dataclasses import dataclass
 
+import sqlglot
+from sqlglot import exp
+from sqlglot.errors import ParseError
+
 _REL_RE = re.compile(
     r"(?P<lt>\w+\.\w+)\.(?P<lc>\w+)\s*=\s*(?P<rt>\w+\.\w+)\.(?P<rc>\w+)\s*(?:\((?P<card>[^)]*)\))?"
 )
@@ -100,6 +104,44 @@ def join_keys_text(tables: list[str], joins: list[Join]) -> str:
         f"- {j.sql()}" for j in joins if j.left_table in selected and j.right_table in selected
     ]
     return "\n".join(lines)
+
+
+def invalid_join_conditions(sql: str, joins: list[Join]) -> list[str]:
+    """JOIN ... ON equalities between differently named columns that are not known relationships.
+
+    Catches the classic small-model mistake `p.product_id = r.order_id`. Same-name keys,
+    unqualified columns and CTE/subquery aliases are not judged; this is a quality check that
+    feeds the fix loop, not a security control (the MCP validator and DB roles are).
+    """
+    if not joins:
+        return []
+    try:
+        tree = sqlglot.parse_one(sql, read="postgres")
+    except ParseError:
+        return []  # the MCP validator reports syntax errors
+    aliases = {
+        t.alias_or_name: f"{t.db}.{t.name}" for t in tree.find_all(exp.Table) if t.db and t.name
+    }
+    known = {
+        frozenset({(j.left_table, j.left_column), (j.right_table, j.right_column)}) for j in joins
+    }
+    bad = []
+    for join in tree.find_all(exp.Join):
+        on = join.args.get("on")
+        if on is None:
+            continue
+        for eq in on.find_all(exp.EQ):
+            left, right = eq.this, eq.expression
+            if not (isinstance(left, exp.Column) and isinstance(right, exp.Column)):
+                continue
+            if left.name == right.name:
+                continue
+            lt, rt = aliases.get(left.table), aliases.get(right.table)
+            if lt is None or rt is None or lt == rt:
+                continue
+            if frozenset({(lt, left.name), (rt, right.name)}) not in known:
+                bad.append(eq.sql(dialect="postgres"))
+    return bad
 
 
 def _shortest_path(graph: dict[str, set[str]], sources: set[str], target: str) -> list[str]:
