@@ -1,7 +1,7 @@
 """Command-line interface.
 
     uv run python -m ops_sql_agent.cli "Tahmini teslim tarihini aşan siparişlerin oranı nedir?"
-    uv run python -m ops_sql_agent.cli --url http://localhost:8001/mcp "..."   # running server
+    uv run python -m ops_sql_agent.cli --url http://127.0.0.1:8001/mcp "..."   # running server
 
 Write requests stop for approval. In a terminal you are asked right away (e/h, Enter = decide
 later). A pending approval is stored in Postgres (checkpointer), so it can be answered later,

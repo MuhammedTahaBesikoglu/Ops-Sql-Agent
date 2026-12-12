@@ -25,12 +25,13 @@ class Settings(BaseSettings):
     llm_model: str = "anthropic:CHANGE_ME"
     anthropic_api_key: SecretStr | None = None
     openai_api_key: SecretStr | None = None
-    ollama_base_url: str = "http://localhost:11434"
+    ollama_base_url: str = "http://127.0.0.1:11434"
     # Ollama's default context window is small; longer prompts are silently truncated.
     ollama_num_ctx: int = Field(default=8192, ge=2048)
 
     # Database
-    postgres_host: str = "localhost"
+    # "127.0.0.1", not "localhost": on Windows localhost tries IPv6 first (+2 s per connect)
+    postgres_host: str = "127.0.0.1"
     postgres_port: int = 5432
     postgres_db: str = "ops"
     postgres_admin_user: str = "postgres"
@@ -41,7 +42,7 @@ class Settings(BaseSettings):
     agent_state_password: SecretStr = SecretStr("")
 
     # MCP
-    mcp_server_url: str = "http://localhost:8001/mcp"
+    mcp_server_url: str = "http://127.0.0.1:8001/mcp"
     mcp_host: str = "127.0.0.1"
     mcp_port: int = 8001
     # Comma-separated Host header patterns accepted by the streamable HTTP transport
