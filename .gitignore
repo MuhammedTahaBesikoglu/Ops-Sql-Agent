@@ -26,3 +26,6 @@ data/raw/*
 .idea/
 .DS_Store
 Thumbs.db
+
+# Eval raw results (contain dataset rows; only the .md reports are committed)
+evals/reports/*.jsonl
