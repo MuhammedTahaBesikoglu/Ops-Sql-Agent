@@ -103,6 +103,8 @@ Kullanıcının aksiyon isteği: "{question}"
 Bu aşamada HİÇBİR KAYIT YAZMA. Sadece bu aksiyondan etkilenecek siparişleri bulan bir SELECT yaz:
 - İlk kolon order_id olsun ve her sipariş bir kez gelsin: SELECT DISTINCT o.order_id, ...
 - Filtreler isteği birebir yansıtsın (dönem, gecikme gün sayısı, sipariş durumu...).
+- İstekte geçmeyen hiçbir filtre EKLEME (tarih, durum, eyalet...). İstek "tüm siparişler" diyorsa
+  WHERE koşulu koyma; kapsamı daraltmak senin kararın değil.
 - Kullanıcı bu sorguyu ve bulunan siparişleri görüp onaylayacak; açık ve anlaşılır yaz.
 """
 
