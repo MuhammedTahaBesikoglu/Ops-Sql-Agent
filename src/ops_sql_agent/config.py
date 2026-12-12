@@ -4,7 +4,7 @@ from datetime import date
 from functools import lru_cache
 from pathlib import Path
 
-from pydantic import AliasChoices, Field, SecretStr, field_validator
+from pydantic import Field, SecretStr, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 # src/ops_sql_agent/config.py -> project root. Lets MCP clients such as Claude Desktop start
@@ -60,10 +60,9 @@ class Settings(BaseSettings):
     # Langfuse
     langfuse_public_key: str | None = None
     langfuse_secret_key: SecretStr | None = None
-    # LANGFUSE_BASE_URL is the name the Langfuse v5 docs use; LANGFUSE_HOST the spec's name.
-    langfuse_host: str | None = Field(
-        default=None, validation_alias=AliasChoices("langfuse_host", "langfuse_base_url")
-    )
+    langfuse_host: str | None = None
+    # The name the Langfuse v5 docs use; read too, so either variable works (see langfuse_url).
+    langfuse_base_url: str | None = None
 
     @field_validator(
         "anthropic_api_key",
@@ -72,6 +71,7 @@ class Settings(BaseSettings):
         "langfuse_public_key",
         "langfuse_secret_key",
         "langfuse_host",
+        "langfuse_base_url",
         mode="before",
     )
     @classmethod
@@ -90,6 +90,11 @@ class Settings(BaseSettings):
     def langfuse_enabled(self) -> bool:
         """Tracing is enabled only when both Langfuse keys are present."""
         return bool(self.langfuse_public_key and self.langfuse_secret_key)
+
+    @property
+    def langfuse_url(self) -> str | None:
+        """LANGFUSE_HOST, else LANGFUSE_BASE_URL; None = the SDK default (EU cloud)."""
+        return self.langfuse_host or self.langfuse_base_url
 
 
 @lru_cache

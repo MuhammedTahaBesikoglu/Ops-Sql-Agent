@@ -95,10 +95,10 @@ class Tracing:
         client = Langfuse(
             public_key=settings.langfuse_public_key,
             secret_key=settings.langfuse_secret_key.get_secret_value(),
-            base_url=settings.langfuse_host,
+            base_url=settings.langfuse_url,
             **client_options,
         )
-        log.info("Langfuse tracing enabled (%s)", settings.langfuse_host or "default host")
+        log.info("Langfuse tracing enabled (%s)", settings.langfuse_url or "default host")
         return cls(client, settings.langfuse_public_key)
 
     @property
