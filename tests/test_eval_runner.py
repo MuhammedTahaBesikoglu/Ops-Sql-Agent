@@ -126,7 +126,7 @@ class SlowAgent:
 async def test_timeout_becomes_an_error_record() -> None:
     record = await evaluate_question(SlowAgent(), item("filter_count"), [(1,)], timeout=0.01)  # type: ignore[arg-type]
     assert record["passed"] is False
-    assert record["error"].startswith("TimeoutError")
+    assert record["error"] == "TimeoutError"  # no trailing ": " for empty messages
 
 
 def test_no_semantic_config_points_to_a_missing_schema() -> None:

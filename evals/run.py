@@ -223,7 +223,8 @@ def _add_usage(record: dict[str, Any], usage: UsageMetadataCallbackHandler) -> N
 
 
 def _short(exc: BaseException) -> str:
-    return f"{type(exc).__name__}: {exc}"[:300]
+    text = str(exc).strip()
+    return f"{type(exc).__name__}: {text}"[:300] if text else type(exc).__name__
 
 
 # --- one configuration -------------------------------------------------------------------------

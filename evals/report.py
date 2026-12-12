@@ -92,7 +92,8 @@ def _failed(run: Summary) -> list[str]:
     lines = []
     for r in run.failed:
         sql = f" — SQL: `{_one_line(r['sql'], 220)}`" if r.get("sql") else ""
-        lines.append(f"- **{r['id']}** ({r['category']}) {r['question']} → {r['reason']}{sql}")
+        reason = " ".join(str(r["reason"]).split())
+        lines.append(f"- **{r['id']}** ({r['category']}) {r['question']} → {reason}{sql}")
     return lines
 
 
