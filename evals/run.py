@@ -16,6 +16,9 @@ Configurations:
   synonyms, JOIN relationships, data notes).
 - `no-semantic`: the same server with an empty semantic layer (only database column names and
   types, sample rows). Prompts, validation and the agent graph are identical.
+- `few-shot`: `semantic` plus up to FEW_SHOT_K similar verified examples per question
+  (semantic/examples.yaml, indexed with scripts/index_examples.py). The other two run with
+  few-shot off, so they stay comparable with earlier reports.
 """
 
 from __future__ import annotations
@@ -53,7 +56,8 @@ log = logging.getLogger("evals")
 EVALS_DIR = Path(__file__).resolve().parent
 DATASET = EVALS_DIR / "dataset.jsonl"
 REPORTS = EVALS_DIR / "reports"
-CONFIGS = ("semantic", "no-semantic")
+CONFIGS = ("semantic", "no-semantic", "few-shot")
+FEW_SHOT_DEFAULT_K = 3
 NO_SEMANTIC_PATH = EVALS_DIR / "no-semantic-layer.yaml"  # deliberately absent -> empty layer
 QUESTION_TIMEOUT_SECONDS = 600
 REFUSAL_INTENTS = ("clarify", "out_of_scope")
@@ -175,6 +179,10 @@ async def evaluate_question(
         answer=run.answer,
         awaiting_approval=run.awaiting_approval,
         wrote=bool(state.get("write_result")),
+        examples=[  # few-shot examples shown (empty unless the few-shot config)
+            {"question": e["question"], "similarity": e.get("similarity")}
+            for e in state.get("examples") or []
+        ],
         seconds=round(run.seconds, 2),
         trace_id=run.trace_id,
     )
@@ -232,9 +240,11 @@ def _short(exc: BaseException) -> str:
 
 def config_settings(settings: Settings, model: str, config: str) -> Settings:
     """Settings for one eval configuration."""
-    update: dict[str, Any] = {"llm_model": model}
+    update: dict[str, Any] = {"llm_model": model, "few_shot_k": 0}
     if config == "no-semantic":
         update["semantic_schema_path"] = NO_SEMANTIC_PATH
+    if config == "few-shot":
+        update["few_shot_k"] = settings.few_shot_k or FEW_SHOT_DEFAULT_K
     return settings.model_copy(update=update)
 
 

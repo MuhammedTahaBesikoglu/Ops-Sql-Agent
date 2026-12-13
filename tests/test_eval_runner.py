@@ -142,3 +142,12 @@ def test_helpers() -> None:
     assert select_items(items, ["q1"], [], None) == [items[0]]
     assert select_items(items, [], [], 1) == [items[0]]
     assert slug("ollama:qwen2:latest") == "ollama-qwen2-latest"
+
+
+def test_only_the_few_shot_config_shows_examples() -> None:
+    base = Settings(_env_file=None)
+    assert config_settings(base, "m", "semantic").few_shot_k == 0
+    assert config_settings(base, "m", "no-semantic").few_shot_k == 0
+    few = config_settings(base, "m", "few-shot")
+    assert few.few_shot_k > 0
+    assert few.semantic_schema_path == base.semantic_schema_path
