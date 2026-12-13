@@ -20,6 +20,8 @@ Full spec: `../ops-sql-agent-spec.md`. Implement phases (spec §14) in order; st
 - Load data: `uv run python scripts/load_olist.py` (idempotent; re-run after `docker compose down -v`)
 - Tests: `uv run pytest` (`-m "not integration"` to skip DB tests)
 - Eval: `uv run python -m evals.run --config semantic --config no-semantic` (~1.5 h on local qwen2; don't run DB-writing tests meanwhile: security cases compare a DB fingerprint)
+- CI fixture: `uv run python scripts/make_ci_fixture.py` (synthetic Olist-shaped CSVs; CI fails if it is stale). Tests must not hard-code full-dataset numbers: read expected values from the DB.
+- Demo GIF: `uv run --script scripts/record_demo.py` (needs the full stack + Ollama; then delete `approved_by = 'demo'` escalations)
 - Lint/format: `uv run ruff check .` / `uv run ruff format .`
 - Hooks: `uv run pre-commit install`
 
