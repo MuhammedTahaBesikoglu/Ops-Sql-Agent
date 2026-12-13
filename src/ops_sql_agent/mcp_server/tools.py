@@ -9,20 +9,25 @@ from __future__ import annotations
 
 import base64
 import datetime as dt
+import logging
 import re
 import uuid
 from decimal import Decimal
 from typing import Any, Literal
 
 import psycopg
+from langchain_core.embeddings import Embeddings
 from mcp.server.mcpserver.exceptions import ToolError
 from psycopg import errors, sql
 from psycopg_pool import PoolTimeout
 from pydantic import BaseModel
 
+from ops_sql_agent.knowledge import SEARCH_SQL, vector_literal
 from ops_sql_agent.mcp_server.db import Database
 from ops_sql_agent.mcp_server.semantic import BusinessDefinition, SemanticLayer
 from ops_sql_agent.mcp_server.sql_validator import SQLValidationError, validate_select
+
+log = logging.getLogger(__name__)
 
 ALLOWED_SCHEMAS = ("olist", "ops")
 SAMPLE_ROWS = 3
@@ -85,6 +90,23 @@ class EscalationResult(BaseModel):
     priority: Priority
     approved_by: str
     status: Literal["created"] = "created"
+
+
+class SimilarQuery(BaseModel):
+    question: str
+    sql: str
+    note: str | None
+    tables: list[str]
+    similarity: float
+    """Cosine similarity of the questions (1 = identical meaning)."""
+
+
+class SimilarQueriesResult(BaseModel):
+    examples: list[SimilarQuery]
+    """Most similar first; only those at or above min_similarity."""
+    model: str
+    note: str | None = None
+    """Why the list is empty, if it is (e.g. bank not indexed, embedding model unreachable)."""
 
 
 # --- tools ----------------------------------------------------------------------------------
@@ -223,6 +245,50 @@ def create_escalation(
 
 
 # --- helpers --------------------------------------------------------------------------------
+
+
+def find_similar_queries(
+    db: Database,
+    embedder: Embeddings | None,
+    model: str,
+    question: str,
+    k: int,
+    min_similarity: float,
+) -> SimilarQueriesResult:
+    """Verified question -> SQL pairs most similar to `question` (few-shot bank, pgvector).
+
+    Never fails the caller's run: problems (no embedder, model unreachable, bank empty) give an
+    empty list and a `note`, because examples are an optional help, not a requirement.
+    """
+    if embedder is None:
+        return SimilarQueriesResult(examples=[], model=model, note="few-shot is not configured")
+    try:
+        vector = embedder.embed_query(question)
+    except Exception as exc:  # noqa: BLE001 - any provider/network error
+        log.warning("embedding the question failed", exc_info=True)
+        return SimilarQueriesResult(
+            examples=[], model=model, note=f"embedding failed: {type(exc).__name__}"
+        )
+    try:
+        result = db.fetch(SEARCH_SQL, {"vec": vector_literal(vector), "model": model, "k": k})
+    except (psycopg.Error, PoolTimeout) as exc:
+        log.warning("few-shot search failed", exc_info=True)
+        return SimilarQueriesResult(
+            examples=[], model=model, note=f"search failed: {type(exc).__name__}"
+        )
+    if not result.rows:
+        return SimilarQueriesResult(
+            examples=[], model=model, note=f"no examples indexed for {model}"
+        )
+    examples = [
+        SimilarQuery(
+            question=q, sql=s, note=n, tables=list(t or []), similarity=round(float(sim), 4)
+        )
+        for q, s, n, t, sim in result.rows
+        if sim is not None and float(sim) >= min_similarity
+    ]
+    note = None if examples else f"no example reaches similarity {min_similarity}"
+    return SimilarQueriesResult(examples=examples, model=model, note=note)
 
 
 def resolve_table_name(db: Database, semantic: SemanticLayer, table: str) -> str:

@@ -200,3 +200,37 @@ def test_agent_roles_cannot_see_conversation_state(connect: Connect, role: str) 
         "SELECT has_schema_privilege(%s, 'agent_state', 'USAGE')", (role,)
     ).fetchone()[0]
     assert usage is False
+
+
+# --- knowledge (few-shot bank) ------------------------------------------------------------
+
+KNOWLEDGE_SELECT = "SELECT question FROM knowledge.sql_examples LIMIT 1"
+
+
+def test_reader_can_read_the_few_shot_bank(connect: Connect) -> None:
+    connect("reader").execute(KNOWLEDGE_SELECT).fetchall()
+
+
+@pytest.mark.parametrize(
+    "stmt",
+    [
+        "INSERT INTO knowledge.sql_examples (model, question, sql, embedding) "
+        "VALUES ('x', 'x', 'x', '[1]')",
+        "DELETE FROM knowledge.sql_examples",
+        "UPDATE knowledge.sql_examples SET sql = 'DROP TABLE olist.orders'",
+    ],
+)
+def test_reader_cannot_change_the_few_shot_bank(connect: Connect, stmt: str) -> None:
+    """Poisoning the examples would steer the model: only the admin may write them.
+
+    The read-only default is turned off first, so this proves the *privileges* block it.
+    """
+    conn = connect("reader")
+    conn.execute("SET SESSION default_transaction_read_only = off")
+    conn.commit()
+    _fails_with(conn, stmt, errors.InsufficientPrivilege)
+
+
+@pytest.mark.parametrize("who", ["writer", "state"])
+def test_other_roles_cannot_read_the_few_shot_bank(connect: Connect, who: str) -> None:
+    _fails_with(connect(who), KNOWLEDGE_SELECT, errors.InsufficientPrivilege)

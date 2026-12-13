@@ -61,7 +61,7 @@ async def call_error(server: MCPServer, tool: str, **args: Any) -> str:
 # --- tool listing ---------------------------------------------------------------------------
 
 
-async def test_exposes_the_five_tools_with_correct_annotations(server: MCPServer) -> None:
+async def test_exposes_the_six_tools_with_correct_annotations(server: MCPServer) -> None:
     async with Client(server) as client:
         tools = {t.name: t for t in (await client.list_tools()).tools}
     assert set(tools) == {
@@ -69,9 +69,17 @@ async def test_exposes_the_five_tools_with_correct_annotations(server: MCPServer
         "describe_table",
         "get_business_definitions",
         "run_select",
+        "find_similar_queries",
         "create_escalation",
     }
-    for name in ("list_tables", "describe_table", "get_business_definitions", "run_select"):
+    read_tools = (
+        "list_tables",
+        "describe_table",
+        "get_business_definitions",
+        "run_select",
+        "find_similar_queries",
+    )
+    for name in read_tools:
         assert tools[name].annotations.read_only_hint is True
     write = tools["create_escalation"]
     assert write.annotations.read_only_hint is False
