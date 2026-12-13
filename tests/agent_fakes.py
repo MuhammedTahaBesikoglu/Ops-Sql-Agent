@@ -67,9 +67,18 @@ class FakeDB:
     created: list[dict[str, Any]] = field(default_factory=list)
     fail_create_after: int | None = None
     fail_escalation_check: bool = False
+    examples: list[dict[str, Any]] | str = field(default_factory=list)
+    """What similar_queries returns (a str = raise ToolCallError with it)."""
+    example_calls: list[tuple[str, int]] = field(default_factory=list)
 
     async def list_tables(self) -> list[dict[str, Any]]:
         return self.tables
+
+    async def similar_queries(self, question: str, k: int) -> list[dict[str, Any]]:
+        self.example_calls.append((question, k))
+        if isinstance(self.examples, str):
+            raise ToolCallError("find_similar_queries", self.examples)
+        return self.examples[:k]
 
     async def describe_table(self, table: str) -> dict[str, Any]:
         return {

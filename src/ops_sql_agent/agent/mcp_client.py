@@ -83,6 +83,9 @@ class MCPDatabase:
     async def run_select(self, sql: str, max_rows: int) -> dict[str, Any]:
         return await self.call("run_select", sql=sql, max_rows=max_rows)
 
+    async def similar_queries(self, question: str, k: int) -> list[dict[str, Any]]:
+        return (await self.call("find_similar_queries", question=question, k=k))["examples"]
+
     async def create_escalation(
         self, order_id: str, reason: str, priority: str, approved_by: str
     ) -> dict[str, Any]:

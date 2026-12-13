@@ -63,6 +63,7 @@ async def route(state: AgentState, runtime: Runtime[AgentContext]) -> dict[str, 
         "schema_context": None,
         "join_keys": None,
         "relationships": [],
+        "examples": [],
         "sql": None,
         "sql_error": None,
         "attempts": 0,
@@ -98,19 +99,26 @@ async def route(state: AgentState, runtime: Runtime[AgentContext]) -> dict[str, 
 
 
 async def explore_schema(state: AgentState, runtime: Runtime[AgentContext]) -> dict[str, Any]:
-    """Pick relevant tables (LLM + deterministic join closure) and describe them via MCP."""
+    """Pick relevant tables (LLM + deterministic join closure) and describe them via MCP.
+
+    With few-shot on, similar verified examples are fetched too: they go into the schema
+    context, and the tables their SQL reads join the selection (so every table an example
+    uses is also described).
+    """
     ctx = runtime.context
     question = state["question"]
     available = await ctx.db.list_tables()
     names = {t["table"] for t in available}
     definitions = await ctx.db.business_definitions()
     joins = parse_relationships(definitions.get("relationships", []))
+    examples = await _similar_examples(ctx, question)
     try:
         chosen = await ctx.llm.select_tables(question, available)
     except Exception:  # noqa: BLE001
         log.warning("table selection failed; using defaults", exc_info=True)
         chosen = []
-    normalised = [t for t in (_normalise_table(c, names) for c in chosen) if t]
+    chosen = [*chosen, *(t for ex in examples for t in ex.get("tables", []))]
+    normalised = list(dict.fromkeys(t for t in (_normalise_table(c, names) for c in chosen) if t))
     tables = refine_selection(question, normalised, names, joins)
     if not tables:
         tables = [t for t in DEFAULT_TABLES if t in names]
@@ -121,8 +129,22 @@ async def explore_schema(state: AgentState, runtime: Runtime[AgentContext]) -> d
         "relevant_tables": tables,
         "relationships": definitions.get("relationships", []),
         "join_keys": join_keys,
-        "schema_context": build_schema_context(described, definitions, join_keys=join_keys),
+        "examples": examples,
+        "schema_context": build_schema_context(
+            described, definitions, join_keys=join_keys, examples=examples
+        ),
     }
+
+
+async def _similar_examples(ctx: AgentContext, question: str) -> list[dict[str, Any]]:
+    """Few-shot examples from the MCP server; any failure means no examples, not a failed run."""
+    if ctx.few_shot_k <= 0:
+        return []
+    try:
+        return await ctx.db.similar_queries(question, ctx.few_shot_k)
+    except Exception:  # noqa: BLE001 - examples are optional help
+        log.warning("few-shot lookup failed; continuing without examples", exc_info=True)
+        return []
 
 
 async def generate_sql(state: AgentState, runtime: Runtime[AgentContext]) -> dict[str, Any]:

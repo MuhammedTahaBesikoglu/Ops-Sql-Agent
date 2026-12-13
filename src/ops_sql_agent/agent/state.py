@@ -22,6 +22,8 @@ class AgentState(TypedDict, total=False):
     join_keys: str | None
     """Known JOIN conditions among relevant_tables (from the semantic layer)."""
     relationships: list[str]
+    examples: list[dict[str, Any]]
+    """Few-shot examples shown to the SQL prompts: question, sql, note, tables, similarity."""
     sql: str | None
     sql_error: str | None
     attempts: int

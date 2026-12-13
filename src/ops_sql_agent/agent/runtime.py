@@ -79,6 +79,7 @@ class Agent:
             reference_date=reference_date,
             max_rows=settings.max_rows,
             max_escalations=settings.max_escalations,
+            few_shot_k=settings.few_shot_k,
         )
         self.graph: CompiledStateGraph = graph or build_graph(
             checkpointer=checkpointer, max_attempts=settings.max_sql_attempts

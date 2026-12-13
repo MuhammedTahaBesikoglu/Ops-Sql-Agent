@@ -157,16 +157,20 @@ def build_schema_context(
     definitions: dict[str, Any],
     sample_rows: int = 1,
     join_keys: str | None = None,
+    examples: list[dict[str, Any]] | None = None,
 ) -> str:
     """Compact text description of the selected tables + business definitions.
 
     `join_keys` (the JOIN conditions among the selected tables) goes first: small models
     follow the top of the prompt best. When given, it replaces the full relationship list.
+    `examples` (similar verified question -> SQL pairs) come right after it.
     """
     parts: list[str] = []
     if join_keys:
         header = "### JOIN anahtarları (tablolar SADECE bu kolonlarla birleştirilir)"
         parts.append(f"{header}\n{join_keys}")
+    if examples:
+        parts.append(format_examples(examples))
     for info in tables:
         lines = [f"### {info['table']}: {info.get('description', '')}"]
         if info.get("grain"):
@@ -201,6 +205,25 @@ def build_schema_context(
     if definitions.get("data_notes"):
         parts.append("### Veri notları\n" + "\n".join(f"- {n}" for n in definitions["data_notes"]))
     return "\n\n".join(parts)
+
+
+EXAMPLES_HEADER = (
+    "### Benzer geçmiş sorular ve doğru SQL'leri (örnek, cevap değil)\n"
+    "Bunlar BAŞKA sorular. Sadece kalıbı kullan (JOIN yolu, tarih hesabı, gruplama); "
+    "tabloları, filtreleri, yılları ve sabitleri ŞU ANKİ soruya göre yaz."
+)
+
+
+def format_examples(examples: list[dict[str, Any]]) -> str:
+    """The few-shot section: each example question, its note and its verified SQL."""
+    blocks = [EXAMPLES_HEADER]
+    for n, ex in enumerate(examples, 1):
+        lines = [f"Örnek {n}: {ex['question']}"]
+        if ex.get("note"):
+            lines.append(f"Not: {ex['note']}")
+        lines.append(f"SQL:\n{ex['sql'].strip()}")
+        blocks.append("\n".join(lines))
+    return "\n\n".join(blocks)
 
 
 def build_table_list(tables: list[dict[str, Any]]) -> str:

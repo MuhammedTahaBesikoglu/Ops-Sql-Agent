@@ -215,3 +215,48 @@ async def test_unrelated_join_is_rejected_before_execution_and_fixed() -> None:
     _, fix_args = next(c for c in llm.calls if c[0] == "fix_sql")
     assert "p.product_id = i.order_id" in fix_args["error"]
     assert "olist.order_items.product_id = olist.products.product_id" in fix_args["error"]
+
+
+# --- few-shot examples --------------------------------------------------------------------
+
+EXAMPLE = {
+    "question": "Müşteri eyaletine göre sipariş sayısı?",
+    "sql": "SELECT c.customer_state, count(*) FROM olist.orders o "
+    "JOIN olist.customers c ON c.customer_id = o.customer_id GROUP BY 1",
+    "note": "orders -> customers",
+    "tables": ["olist.orders", "olist.customers"],
+    "similarity": 0.81,
+}
+
+
+async def test_few_shot_examples_reach_the_sql_prompt() -> None:
+    llm = FakeLLM(sqls=[GOOD])  # picks only olist.orders
+    db = FakeDB(results={GOOD: result(["n"], [[1]])}, examples=[EXAMPLE])
+    state = await run(llm, db, few_shot_k=3)
+    assert db.example_calls == [("Kaç sipariş var?", 3)]
+    assert state["examples"] == [EXAMPLE]
+    _, gen_args = next(c for c in llm.calls if c[0] == "generate_sql")
+    context = gen_args["schema_context"]
+    assert "Benzer geçmiş sorular" in context
+    assert "Örnek 1: Müşteri eyaletine göre sipariş sayısı?" in context
+    assert "Not: orders -> customers" in context
+    assert "JOIN olist.customers c" in context
+    # the example's tables are described too, so its columns are explained in the prompt
+    assert "olist.customers" in state["relevant_tables"]
+
+
+async def test_few_shot_off_makes_no_lookup() -> None:
+    llm = FakeLLM(sqls=[GOOD])
+    db = FakeDB(results={GOOD: result(["n"], [[1]])}, examples=[EXAMPLE])
+    state = await run(llm, db, few_shot_k=0)
+    assert db.example_calls == []
+    assert state["examples"] == []
+    assert "Benzer geçmiş sorular" not in state["schema_context"]
+
+
+async def test_few_shot_failure_does_not_stop_the_question() -> None:
+    llm = FakeLLM(sqls=[GOOD])
+    db = FakeDB(results={GOOD: result(["n"], [[1]])}, examples="embedding server down")
+    state = await run(llm, db, few_shot_k=3)
+    assert state["examples"] == []
+    assert state["result"]["rows"] == [[1]]

@@ -1,11 +1,16 @@
 """Shared fixtures. DB-backed tests are skipped when the database is unreachable."""
 
+import os
 from collections.abc import Callable, Iterator
 
-import psycopg
-import pytest
+# Few-shot off by default: tests must not depend on a local embedding server (Ollama). The
+# few-shot tests turn it on explicitly with a deterministic fake embedder.
+os.environ.setdefault("FEW_SHOT_K", "0")
 
-from ops_sql_agent.config import get_settings
+import psycopg  # noqa: E402
+import pytest  # noqa: E402
+
+from ops_sql_agent.config import get_settings  # noqa: E402
 
 
 def _conninfo(user: str, password: str) -> str:
