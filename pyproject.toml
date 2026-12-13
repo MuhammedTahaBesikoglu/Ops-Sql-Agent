@@ -64,7 +64,7 @@ known-first-party = ["ops_sql_agent", "evals", "tests"]
 testpaths = ["tests"]
 pythonpath = ["."]
 markers = [
-    "integration: needs the Docker Postgres (docker compose up -d db) with Olist data loaded",
+    "integration: needs Postgres with the db/init roles and Olist data (the full CSVs, or the CI fixture in tests/fixtures/olist_sample)",
 ]
 asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"

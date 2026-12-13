@@ -1,0 +1,86 @@
+name: CI
+
+on:
+  push:
+    branches: [master]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  lint:
+    name: ruff
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v10
+        with:
+          version: "0.13.9"
+          python-version: "3.12"
+          enable-cache: true
+      - run: uv sync --locked
+      - run: uv run ruff check .
+      - run: uv run ruff format --check .
+
+  test:
+    name: pytest (Postgres 16 + synthetic fixture)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_DB: ops
+          POSTGRES_PASSWORD: ci_admin
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d ops"
+          --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      # Throwaway credentials for the CI service container only (not secrets).
+      POSTGRES_HOST: 127.0.0.1
+      POSTGRES_PORT: "5432"
+      POSTGRES_DB: ops
+      POSTGRES_ADMIN_USER: postgres
+      POSTGRES_ADMIN_PASSWORD: ci_admin
+      AGENT_READER_PASSWORD: ci_reader
+      AGENT_WRITER_PASSWORD: ci_writer
+      AGENT_STATE_PASSWORD: ci_state
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v10
+        with:
+          version: "0.13.9"
+          python-version: "3.12"
+          enable-cache: true
+      - run: uv sync --locked
+
+      - name: Create schemas and roles (db/init, as docker-entrypoint-initdb.d does)
+        # psql runs inside the service container: the scripts read passwords via \getenv.
+        run: |
+          for f in db/init/*.sql; do
+            echo "::group::$f"
+            docker exec -i \
+              -e AGENT_READER_PASSWORD -e AGENT_WRITER_PASSWORD -e AGENT_STATE_PASSWORD \
+              "${{ job.services.postgres.id }}" \
+              psql -v ON_ERROR_STOP=1 -U postgres -d ops < "$f"
+            echo "::endgroup::"
+          done
+
+      - name: Fixture is up to date with its generator
+        run: |
+          uv run python scripts/make_ci_fixture.py
+          git diff --exit-code -- tests/fixtures/olist_sample
+
+      - name: Load the synthetic Olist fixture
+        run: uv run python scripts/load_olist.py --data-dir tests/fixtures/olist_sample
+
+      - name: pytest
+        run: uv run pytest -ra
