@@ -29,12 +29,12 @@ jobs:
       - run: uv run ruff format --check .
 
   test:
-    name: pytest (Postgres 16 + synthetic fixture)
+    name: pytest (Postgres 16 + pgvector + synthetic fixture)
     runs-on: ubuntu-latest
     timeout-minutes: 20
     services:
       postgres:
-        image: postgres:16
+        image: pgvector/pgvector:1.0.0-pg16 # Postgres 16 + pgvector
         env:
           POSTGRES_DB: ops
           POSTGRES_PASSWORD: ci_admin

@@ -1,4 +1,4 @@
-# docker compose up --build    -> db, loader (one-shot), mcp, api, ui
+# docker compose up --build    -> db, loader + indexer (one-shot), mcp, api, ui
 # docker compose up -d db      -> only the database (local development, tests)
 #
 # Every published port is bound to 127.0.0.1: the API has no authentication.
@@ -18,7 +18,7 @@ x-db-env: &db-env
 
 services:
   db:
-    image: postgres:16
+    image: pgvector/pgvector:1.0.0-pg16 # Postgres 16 + pgvector (few-shot bank)
     container_name: ops-sql-agent-db
     restart: unless-stopped
     environment:
@@ -55,6 +55,22 @@ services:
       db:
         condition: service_healthy
 
+  # One-shot: embeds semantic/examples.yaml into knowledge.sql_examples (few-shot bank).
+  # Best effort: if the embedding model is unreachable, the agent runs without examples.
+  indexer:
+    <<: *app
+    restart: "no"
+    command: ["python", "scripts/index_examples.py", "--best-effort"]
+    environment:
+      <<: *db-env
+      POSTGRES_ADMIN_USER: ${POSTGRES_ADMIN_USER:-postgres}
+      POSTGRES_ADMIN_PASSWORD: ${POSTGRES_ADMIN_PASSWORD}
+      EMBEDDING_MODEL: ${EMBEDDING_MODEL:-ollama:bge-m3}
+      OLLAMA_BASE_URL: ${OLLAMA_BASE_URL_DOCKER:-http://host.docker.internal:11434}
+    depends_on:
+      loader:
+        condition: service_completed_successfully
+
   mcp:
     <<: *app
     command:
@@ -65,12 +81,18 @@ services:
       AGENT_READER_PASSWORD: ${AGENT_READER_PASSWORD}
       AGENT_WRITER_PASSWORD: ${AGENT_WRITER_PASSWORD}
       MAX_ROWS: ${MAX_ROWS:-200}
+      # few-shot search: embeds the question (same model as the indexer)
+      EMBEDDING_MODEL: ${EMBEDDING_MODEL:-ollama:bge-m3}
+      OLLAMA_BASE_URL: ${OLLAMA_BASE_URL_DOCKER:-http://host.docker.internal:11434}
+      FEW_SHOT_MIN_SIMILARITY: ${FEW_SHOT_MIN_SIMILARITY:-0.65}
       # Host headers accepted (DNS-rebinding protection): the api service, and local tools.
       MCP_ALLOWED_HOSTS: "mcp:*,localhost:*,127.0.0.1:*"
     ports:
       - "127.0.0.1:8001:8001" # for MCP Inspector / Claude Desktop on this machine
     depends_on:
       loader:
+        condition: service_completed_successfully
+      indexer:
         condition: service_completed_successfully
     healthcheck:
       test: ["CMD", "python", "-c", "import socket; socket.create_connection(('localhost', 8001), 2)"]
@@ -94,6 +116,7 @@ services:
       MAX_SQL_ATTEMPTS: ${MAX_SQL_ATTEMPTS:-3}
       MAX_ROWS: ${MAX_ROWS:-200}
       MAX_ESCALATIONS: ${MAX_ESCALATIONS:-200}
+      FEW_SHOT_K: ${FEW_SHOT_K:-3}
       # Langfuse tracing; empty keys = disabled (a warning is logged)
       LANGFUSE_PUBLIC_KEY: ${LANGFUSE_PUBLIC_KEY:-}
       LANGFUSE_SECRET_KEY: ${LANGFUSE_SECRET_KEY:-}
