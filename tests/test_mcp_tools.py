@@ -84,12 +84,19 @@ async def test_exposes_the_five_tools_with_correct_annotations(server: MCPServer
 # --- read tools -----------------------------------------------------------------------------
 
 
-async def test_list_tables(server: MCPServer) -> None:
+def _order_count(connect: Connect) -> int:
+    """Rows in olist.orders (99441 in the full Olist data, fewer in CI's synthetic fixture)."""
+    return connect("admin").execute("SELECT count(*) FROM olist.orders").fetchone()[0]
+
+
+async def test_list_tables(server: MCPServer, connect: Connect) -> None:
     tables = {t["table"]: t for t in (await call(server, "list_tables"))["tables"]}
     assert len(tables) == 10
     assert "ops.escalations" in tables
     assert tables["olist.orders"]["description"]
-    assert tables["olist.orders"]["row_count_estimate"] > 90_000
+    # an estimate (pg_class.reltuples, set by ANALYZE in the loader), not an exact count
+    estimate = tables["olist.orders"]["row_count_estimate"]
+    assert estimate == pytest.approx(_order_count(connect), rel=0.1)
 
 
 async def test_describe_table(server: MCPServer) -> None:
@@ -130,10 +137,10 @@ async def test_semantic_schema_resource(server: MCPServer) -> None:
 # --- run_select -----------------------------------------------------------------------------
 
 
-async def test_run_select_returns_rows(server: MCPServer) -> None:
+async def test_run_select_returns_rows(server: MCPServer, connect: Connect) -> None:
     result = await call(server, "run_select", sql="SELECT count(*) AS n FROM olist.orders")
     assert result["columns"] == ["n"]
-    assert result["rows"] == [[99441]]
+    assert result["rows"] == [[_order_count(connect)]]
     assert result["sql"].endswith("LIMIT 200")
 
 
@@ -189,7 +196,10 @@ async def test_run_select_timeout_is_reported(server: MCPServer) -> None:
     message = await call_error(
         server,
         "run_select",
-        sql="SELECT count(*) FROM olist.geolocation a CROSS JOIN olist.geolocation b",
+        # far beyond the 5 s statement_timeout on both the full data (1M rows per table)
+        # and CI's fixture (180 rows: 180^5 ~ 2e11 combinations)
+        sql="SELECT count(*) FROM olist.geolocation a, olist.geolocation b, olist.geolocation c, "
+        "olist.geolocation d, olist.geolocation e",
     )
     assert "timeout" in message
 

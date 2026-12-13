@@ -11,13 +11,15 @@ from tests.agent_fakes import FakeLLM
 pytestmark = pytest.mark.integration
 
 
-async def test_scripted_llm_through_real_mcp_and_db(db_available: None) -> None:
+async def test_scripted_llm_through_real_mcp_and_db(connect) -> None:
     bad = "SELECT customer_state, count(*) AS n FROM olist.orders GROUP BY 1"
     fixed = (
         "SELECT c.customer_state, count(*) AS n FROM olist.orders o "
         "JOIN olist.customers c ON c.customer_id = o.customer_id "
         "GROUP BY 1 ORDER BY n DESC LIMIT 1"
     )
+    # the full Olist data gives [["SP", 41746]]; CI's synthetic fixture gives other counts
+    expected = [list(row) for row in connect("admin").execute(fixed).fetchall()]
     llm = FakeLLM(tables=["orders", "customers"], sqls=[bad, fixed], answer_text="En çok SP.")
     settings = get_settings()
     async with MCPDatabase.connect(build_server(settings)) as db:
@@ -32,7 +34,7 @@ async def test_scripted_llm_through_real_mcp_and_db(db_available: None) -> None:
     _, fix_args = next(c for c in llm.calls if c[0] == "fix_sql")
     assert 'column "customer_state" does not exist' in fix_args["error"]
     assert "Columns of olist.orders:" in fix_args["error"]
-    assert state["result"]["rows"] == [["SP", 41746]]
+    assert state["result"]["rows"] == expected
     assert state["result"]["sql"].endswith("LIMIT 1")
     # real describe_table output (from the semantic layer) fed the prompts
     assert "customer_unique_id" in state["schema_context"]
