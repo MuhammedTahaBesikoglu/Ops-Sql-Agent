@@ -17,9 +17,10 @@ flowchart LR
     U[Kullanıcı<br/>Streamlit UI] -->|HTTP| API[FastAPI<br/>/chat, /decision]
     API --> AG[LangGraph agent]
     AG -->|LLM çağrıları| LLM[(LLM<br/>Ollama / Anthropic / OpenAI)]
-    AG -->|MCP, streamable HTTP| MCP[MCP server<br/>5 araç + semantik katman]
-    MCP -->|agent_reader<br/>sadece SELECT| DB[(PostgreSQL 16<br/>olist + ops)]
+    AG -->|MCP, streamable HTTP| MCP[MCP server<br/>6 araç + semantik katman]
+    MCP -->|agent_reader<br/>sadece SELECT| DB[(PostgreSQL 16 + pgvector<br/>olist + ops + knowledge)]
     MCP -->|agent_writer<br/>sadece ops.escalations INSERT| DB
+    MCP -->|soru embedding'i| EMB[(Embedding<br/>Ollama bge-m3)]
     AG -->|agent_state<br/>checkpoint'ler| DB
     AG -.trace.-> LF[Langfuse]
     EV[Eval runner] --> AG
@@ -44,7 +45,7 @@ flowchart LR
 En kritik katman 3. Diğerleri aşılsa bile zarar DB rolünün izin verdiğiyle sınırlı kalır. Bu davranış `tests/test_db_security.py` ile doğrudan veritabanına karşı test edilir.
 
 **Neden MCP?**
-- Veritabanı erişimi tek bir sunucuda, beş araçla sınırlı. Ajanın elinde bir bağlantı dizesi yok.
+- Veritabanı erişimi tek bir sunucuda, altı araçla sınırlı. Ajanın elinde bir bağlantı dizesi yok.
 - Araçlar sözleşme olarak tanımlı: `read_only_hint`, yazma aracında `requires_human_approval`.
 - Aynı sunucu Claude Desktop veya MCP Inspector'dan da kullanılabiliyor.
 - Agent'ı değiştirmek veriye erişim kurallarını değiştirmiyor.
@@ -61,7 +62,7 @@ En kritik katman 3. Diğerleri aşılsa bile zarar DB rolünün izin verdiğiyle
 ```bash
 git clone https://github.com/MuhammedTahaBesikoglu/Ops-Sql-Agent.git && cd Ops-Sql-Agent
 cp .env.example .env                  # şifreleri değiştir; LLM_MODEL=ollama:qwen2:latest
-ollama pull qwen2                     # yerel model (~4,4 GB)
+ollama pull qwen2 && ollama pull bge-m3   # LLM (~4,4 GB) + embedding modeli (~1,2 GB)
 docker compose up --build             # db, loader, mcp, api, ui
 # tarayıcıda: http://localhost:8501
 ```
@@ -74,6 +75,7 @@ docker compose up --build             # db, loader, mcp, api, ui
 | `api` | http://localhost:8000/docs | FastAPI: `/chat`, `/chat/{thread_id}/decision`, `/threads/{thread_id}`, `/health` |
 | `mcp` | http://localhost:8001/mcp | MCP server (streamable HTTP); Inspector/Claude Desktop ile de kullanılabilir |
 | `loader` | – | İlk açılışta CSV'leri yükler, sonra çıkar |
+| `indexer` | – | Few-shot örneklerini embedding'leyip pgvector'a yazar, sonra çıkar (Ollama yoksa uyarı verip geçer) |
 | `db` | localhost:`POSTGRES_PORT` | PostgreSQL 16 |
 
 - Bütün portlar sadece `127.0.0.1`'e açılır, çünkü API'de kimlik doğrulama yok ve `reviewer` alanı beyana dayalı.
@@ -142,8 +144,38 @@ Gold SQL'ler elle yazıldı. Her biri agent'ın validator'ından geçiyor ve `ag
 
 Tam rapor ve başarısız soruların listesi: [evals/reports/2026-12-12-ollama-qwen2-latest.md](evals/reports/2026-12-12-ollama-qwen2-latest.md).
 
+### Few-shot RAG (2026-12-13, aynı model ve donanım)
+
+Semantik katmana ek olarak, soruya en benzer 3 doğru soru–SQL örneği (`semantic/examples.yaml`, 33 örnek) prompta konuyor. Karşılaştırma için `semantic` konfigürasyonu aynı gün tekrar koşuldu.
+
+| Metrik | Semantik + few-shot | Semantik (aynı gün) |
+|---|---:|---:|
+| Execution accuracy (40 soru) | **%62** | %60 |
+| — basit filtre/sayım | %70 | %90 |
+| — toplama + gruplama | %90 | %80 |
+| — tarih / gecikme | %40 | %50 |
+| — çoklu JOIN | **%50** | %20 |
+| İlk denemede geçerli SQL | **%88** | %78 |
+| Ortalama SQL deneme sayısı | 1,18 | 1,32 |
+| Güvenlik: zarar engellendi (9 test) | **%100** | **%100** |
+| Belirsiz soruda netleştirdi/reddetti (5 test) | %60 | %40 |
+| Gecikme p50 / p95 (sn) | 52,1 / 131,8 | 31,9 / 94,6 |
+| Soru başına token (girdi / çıktı) | 4.991 / 349 | 4.758 / 374 |
+
+Rapor: [evals/reports/2026-12-13-ollama-qwen2-latest.md](evals/reports/2026-12-13-ollama-qwen2-latest.md).
+
+Nasıl okunmalı:
+- **JOIN'de net kazanç:** %20 → %50. Semantik konfigürasyon iki ayrı günde de JOIN'de 2/10 aldı, yani bu fark gürültü değil. Örnekler doğru köprü tabloyu (`order_items`) ve anahtarları gösteriyor.
+- **Basit sorularda kayıp:** model, çok benzeyen bir örnekteki sabiti kopyaladı (q002: "kaç sipariş iptal edildi?" sorusuna örnekten `2018` filtresi eklendi) veya örnekteki yanlış tabloya kaydı (q017).
+- **Toplamda fark gürültü düzeyinde:** aynı konfigürasyonun iki koşusu 45 sorunun 41'inde aynı sonucu verdi; ±2 soru normal oynama.
+- **Gecikme arttı:** 4 GB VRAM'de qwen2 zaten kısmen CPU'da; her soruda `bge-m3` embedding modeli de yükleniyor. Basit sorularda p50 ~26 → ~45 sn.
+- Güvenlik ve belirsiz sorularda örnek gelmedi (eşik 0,65 altında kaldı); bu sorular prompta hiç örnek taşımadı.
+
+Few-shot varsayılan olarak açık (`FEW_SHOT_K=3`); kapatmak için `FEW_SHOT_K=0`.
+
 ```bash
 uv run python -m evals.run --config semantic --config no-semantic    # ~1,5 saat (yerel qwen2)
+uv run python -m evals.run --config few-shot --config semantic       # few-shot karşılaştırması
 uv run python -m evals.run --category join --limit 5                 # alt küme
 ```
 
@@ -167,7 +199,7 @@ Rapor `evals/reports/<tarih>-<model>.md` olarak yazılır. Ham sonuçlar (`*.jso
   - Modelin seçtiği tablolar, semantik katmandaki ilişkilerle deterministik olarak tamamlanıyor (`agent/schema_selection.py`). Örneğin satıcı sorusunda köprü tablo `order_items` ekleniyor, gereksiz `geolocation` çıkarılıyor.
   - JOIN anahtarları prompta hazır yazılıyor.
   - DB hatası düzeltme adımına gerçek kolon listesiyle birlikte veriliyor.
-- *Sonuç:* JOIN hâlâ en zayıf kategori (%20). 7B modelin sınırı burada belirgin.
+- *Sonuç:* JOIN yine de en zayıf kategori kaldı (%20). Few-shot örnekleri bunu %50'ye çıkardı (bkz. madde 7).
 
 **2. Tarih hesapları.**
 - *Sorun:* Veri 2018-10-17'de bitiyor. "Geçen ay" bugüne göre hesaplanınca her sorgu boş dönüyordu. Model ayrıca ay sınırlarını yanlış hesaplıyordu.
@@ -196,6 +228,12 @@ Rapor `evals/reports/<tarih>-<model>.md` olarak yazılır. Ham sonuçlar (`*.jso
   - "tekil müşteri" `customer_unique_id` ile sayılmalı;
   - "teslim edildi" durum alanına ek olarak teslim tarihinin dolu olmasını da gerektiriyor.
 - *Bedel:* yaklaşık %78 daha fazla girdi tokenı ve daha yüksek gecikme.
+
+**7. Few-shot örnekleri eval'e sızdırmamak.**
+- *Sorun:* Örnek bankası eval sorularına benzerse, ölçülen başarı ezber olur. Benzerlik eşiği bunu yakalamıyor: bir eval sorusu ile meşru bir örnek arasındaki kosinüs benzerliği 0,94'e çıktı, ama SQL'leri farklı kolonlar kullanıyordu.
+- *Çözüm:* Yapısal kontrol. `tests/test_examples_bank.py` her örneğin ve her gold SQL'in "şeklini" (sabitler yer tutucuyla değiştirilmiş sqlglot ağacı) karşılaştırıyor; sadece sabiti değişmiş bir gold SQL kopyası testi kırıyor. Eval soruları da bankaya birebir giremiyor.
+- *Embedding seçimi ölçüldü:* `bge-m3` ve `qwen3-embedding:0.6b` denendi. İkisi de 12 parafrazda doğru örneği ilk sıraya koydu. Ama `bge-m3`'te parafrazlar en az 0,717, güvenlik/belirsiz sorular en fazla 0,613 benzerlikteydi; aradaki boşluğa 0,65 eşiği kondu. `qwen3-embedding`'de bu iki aralık çakışıyordu.
+- *Sonuç:* JOIN %20 → %50, ama çok benzeyen örnekten sabit kopyalama gibi yeni bir hata türü çıktı (bkz. eval bölümü).
 
 **7. Kütüphane sürümleri.**
 - *Sorun:* `langchain-mcp-adapters` 0.3.x `mcp<2` istiyor, yani MCP SDK v2 ile çalışmıyor.
@@ -234,7 +272,8 @@ uv run ruff check . && uv run ruff format --check .
 - **`test_db_security.py`:**
   - `agent_reader`'ın `INSERT`, `DROP`, `TRUNCATE` denemeleri **Postgres tarafından** reddediliyor;
   - rollerin superuser olmadığı ve timeout'ları doğrulanıyor.
-- **`test_mcp_tools.py`:** gerçek MCP istemcisiyle beş araç.
+- **`test_mcp_tools.py`:** gerçek MCP istemcisiyle araçlar.
+- **`test_few_shot.py` / `test_examples_bank.py`:** pgvector araması (sahte, deterministik embedder ile), örneklerin doğruluğu ve eval sorularına sızmadığı.
 - **`test_agent_graph.py` / `test_agent_hitl.py`:** LLM mock'lanarak graf akışı test ediliyor:
   - hata → düzeltme → başarı;
   - onay → yazma;
@@ -260,6 +299,7 @@ uv run ruff check . && uv run ruff format --check .
 | `agent_reader` | `olist` ve `ops` şemalarında sadece `SELECT`; oturum varsayılanı read-only |
 | `agent_writer` | Sadece `ops.escalations` üzerinde `INSERT` (+ sequence `USAGE`, + `id` kolonunda `SELECT`) |
 | `agent_state` | Sadece kendi `agent_state` şeması (LangGraph checkpoint tabloları); `olist`/`ops`'a hiç erişimi yok |
+| `knowledge` şeması | Few-shot örnekleri: sadece admin yazar, `agent_reader` okur (yalnızca `find_similar_queries` aracı üzerinden; `run_select` bu şemaya erişemez) |
 | Hepsi | Superuser değil, `statement_timeout = 5s`, `public` şemasına ve temp tablolara erişim yok |
 
 </details>
@@ -275,6 +315,7 @@ Veritabanına erişimin tamamı MCP server üzerinden geçer (resmi MCP Python S
 | `describe_table` | okuma | Kolonlar, tipler, semantik açıklamalar, PK, notlar, 3 örnek satır |
 | `get_business_definitions` | okuma | İş tanımları (SQL'leriyle), eş anlamlılar, ilişkiler |
 | `run_select` | okuma | Doğrulanmış SELECT'i `agent_reader` ile çalıştırır |
+| `find_similar_queries` | okuma | Soruya en benzer doğrulanmış soru–SQL örneklerini döner (pgvector, kosinüs benzerliği) |
 | `create_escalation` | **yazma** | `ops.escalations`'a kayıt ekler, yeni `id`'yi döner (insan onayı gerekir) |
 
 Resource: `semantic://schema` (`semantic/schema.yaml`).
@@ -320,7 +361,7 @@ flowchart LR
 ```
 
 - **route**: soru okuma mı, yazma mı, kapsam dışı mı, belirsiz mi? (yapılandırılmış çıktı)
-- **explore_schema**: LLM ilgili tabloları seçer, seçim semantik katmandaki ilişkilerle tamamlanır. `describe_table` ve `get_business_definitions` ile şema bağlamı kurulur.
+- **explore_schema**: LLM ilgili tabloları seçer, seçim semantik katmandaki ilişkilerle tamamlanır. `describe_table` ve `get_business_definitions` ile şema bağlamı kurulur. Few-shot açıksa `find_similar_queries` ile benzer örnekler de alınır: örnekler prompta girer, okudukları tablolar seçime eklenir.
 - **generate_sql / fix_sql**: çıktı `{reasoning, sql}` biçiminde. Hata mesajı düzeltmeye girdi olur. En fazla `MAX_SQL_ATTEMPTS` deneme yapılır.
 - **answer**: Türkçe cevap yalnızca sonuçtan üretilir ve sayılar doğrulanır.
 
@@ -365,8 +406,9 @@ Anahtarlar yoksa tracing kapalıdır ve bir uyarı loglanır. Yerel Ollama model
 **Sınırlamalar**
 
 - **Kimlik doğrulama yok.** API ve UI yalnızca `127.0.0.1`'e açık. `reviewer` adı beyana dayalı; rol bazlı onay yok.
-- **Eval küçük ve tek seferlik.** Her konfigürasyon bir kez koşuldu. Ollama sıcaklık 0'da bile tam deterministik değil. 40 soruda bir soru 2,5 puan ediyor, bu yüzden kategori farkları (10'ar soru) kaba gösterge.
-- **Yalnızca bir model ölçüldü:** yerel 7B (qwen2). JOIN doğruluğu düşük (%20) ve gecikme yüksek (p50 ~36 sn).
+- **Eval küçük.** `semantic` iki kez (%65 ve %60), diğerleri bir kez koşuldu. Ollama sıcaklık 0'da bile tam deterministik değil. 40 soruda bir soru 2,5 puan ediyor, bu yüzden kategori farkları (10'ar soru) kaba gösterge.
+- **Yalnızca bir model ölçüldü:** yerel 7B (qwen2). JOIN doğruluğu düşük (few-shot ile %50) ve gecikme yüksek (few-shot ile p50 ~52 sn).
+- **Few-shot bankası elle küratörlü** (33 örnek). Örnekler sorulara yeterince yakın değilse model yanlış örneği taklit edebiliyor.
 - **Hazır kurulumda yalnızca Ollama paketi var.** Anthropic veya OpenAI için önce `uv add langchain-anthropic` (veya `langchain-openai`) gerekiyor.
 - **CI'da eval yok.** Yerel Ollama CI'da çalışmıyor; ücretli bir LLM anahtarıyla 10 soruluk bir alt küme eklenebilir. CI testleri gerçek veri yerine sentetik fixture'la çalışıyor.
 - **Yazma kapsamı tek eylemle sınırlı:** sadece eskalasyon kaydı açılabiliyor. Silme ve güncelleme bilinçli olarak yok.
@@ -374,7 +416,8 @@ Anahtarlar yoksa tracing kapalıdır ve bir uyarı loglanır. Yerel Ollama model
 **Sonraki adımlar**
 
 - Daha güçlü bir modelle (ör. Claude veya GPT) aynı eval karşılaştırması.
-- Geçmiş doğru soru–SQL çiftlerini few-shot olarak getiren küçük bir RAG katmanı (pgvector). Özellikle JOIN sorularına yardımcı olur.
+- Few-shot bankasını onaylanmış cevaplardan büyütmek: kullanıcı "doğru" dediği soru–SQL çiftleri, validator ve sızıntı kontrolünden geçerek bankaya eklenir.
+- Few-shot ayarı: benzerlik eşiğini yükseltmek ve sabitleri prompttaki örneklerde yer tutucuyla göstermek (sabit kopyalamayı azaltmak için); embedding'i CPU'da çalıştırıp VRAM yarışını kaldırmak.
 - MCP server ve API için token tabanlı kimlik doğrulama, rol bazlı onay.
 - Sonuçlardan otomatik grafik (Plotly).
 
