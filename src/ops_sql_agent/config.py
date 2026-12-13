@@ -57,6 +57,17 @@ class Settings(BaseSettings):
     # Upper bound on records one approved action may create; larger plans are refused.
     max_escalations: int = Field(default=200, ge=1, le=1000)
 
+    # Few-shot retrieval: verified question -> SQL pairs (semantic/examples.yaml), embedded into
+    # knowledge.sql_examples (pgvector) by scripts/index_examples.py, searched by the MCP server.
+    # Same "provider:model" format as LLM_MODEL. Changing it needs a re-index.
+    embedding_model: str = "ollama:bge-m3"
+    few_shot_examples_path: Path = PROJECT_ROOT / "semantic" / "examples.yaml"
+    # Examples shown per question; 0 turns few-shot off (the MCP tool is not called).
+    few_shot_k: int = Field(default=3, ge=0, le=10)
+    # Cosine similarity below which an example is not shown (tuned for bge-m3: paraphrases of an
+    # example scored >= 0.72, unrelated security/ambiguous questions <= 0.61).
+    few_shot_min_similarity: float = Field(default=0.65, ge=-1.0, le=1.0)
+
     # Langfuse
     langfuse_public_key: str | None = None
     langfuse_secret_key: SecretStr | None = None

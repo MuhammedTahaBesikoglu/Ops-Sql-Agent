@@ -1,0 +1,322 @@
+# Few-shot bank: verified question -> SQL pairs, retrieved by similarity (pgvector) and shown
+# to the model as examples. Index with `uv run python scripts/index_examples.py`.
+#
+# Rules (checked by tests/test_examples_bank.py):
+#   * every SQL passes the agent's validator and runs as agent_reader;
+#   * no question is copied from evals/dataset.jsonl and no SQL equals a gold SQL;
+#   * no example is an eval question with only a constant changed (year, state, type...):
+#     examples reuse the schema's join paths with different metrics and groupings, so the eval
+#     measures how much similar past questions help, not memorised answers.
+# `note` (optional) is shown with the example: the pattern worth copying.
+
+examples:
+  # --- join paths ---------------------------------------------------------------------------
+  - question: "2017'de kalem sayısına göre en çok satılan 5 ürün kategorisi hangileri (İngilizce adıyla)?"
+    note: "Kategori: order_items -> products -> product_category_name_translation (LEFT JOIN); tarih filtresi orders üzerinden."
+    sql: |
+      SELECT t.product_category_name_english AS category, COUNT(*) AS items_sold
+      FROM olist.order_items AS i
+      JOIN olist.orders AS o ON o.order_id = i.order_id
+      JOIN olist.products AS p ON p.product_id = i.product_id
+      LEFT JOIN olist.product_category_name_translation AS t
+        ON t.product_category_name = p.product_category_name
+      WHERE o.order_purchase_timestamp >= '2017-01-01' AND o.order_purchase_timestamp < '2018-01-01'
+      GROUP BY t.product_category_name_english
+      ORDER BY items_sold DESC
+      LIMIT 5
+
+  - question: "Satıcı eyaletine göre ciro en yüksek 5 eyalet hangileri?"
+    note: "Ciro = SUM(order_items.price); satıcı bilgisi order_items.seller_id -> sellers."
+    sql: |
+      SELECT s.seller_state, ROUND(SUM(i.price), 2) AS revenue
+      FROM olist.order_items AS i
+      JOIN olist.sellers AS s ON s.seller_id = i.seller_id
+      GROUP BY s.seller_state
+      ORDER BY revenue DESC
+      LIMIT 5
+
+  - question: "En az 200 değerlendirmesi olan müşteri şehirleri arasında 5 puan oranı en yüksek 5 şehir hangileri?"
+    note: "Değerlendirme -> müşteri: order_reviews -> orders -> customers."
+    sql: |
+      SELECT c.customer_city, COUNT(*) AS reviews,
+             ROUND(100.0 * AVG((r.review_score = 5)::int), 1) AS five_star_pct
+      FROM olist.order_reviews AS r
+      JOIN olist.orders AS o ON o.order_id = r.order_id
+      JOIN olist.customers AS c ON c.customer_id = o.customer_id
+      GROUP BY c.customer_city
+      HAVING COUNT(*) >= 200
+      ORDER BY five_star_pct DESC
+      LIMIT 5
+
+  - question: "Taksitli (1'den fazla taksit) ödemelerin toplam tutarı en yüksek 5 müşteri eyaleti hangileri?"
+    note: "Ödeme -> müşteri: order_payments -> orders -> customers."
+    sql: |
+      SELECT c.customer_state, ROUND(SUM(p.payment_value), 2) AS total_paid
+      FROM olist.order_payments AS p
+      JOIN olist.orders AS o ON o.order_id = p.order_id
+      JOIN olist.customers AS c ON c.customer_id = o.customer_id
+      WHERE p.payment_installments > 1
+      GROUP BY c.customer_state
+      ORDER BY total_paid DESC
+      LIMIT 5
+
+  - question: "Minas Gerais (MG) eyaletindeki müşterilerin siparişlerinde toplam ürün cirosu ne kadar?"
+    note: "Kalem -> müşteri: order_items -> orders -> customers; ciro kargo hariç price toplamı."
+    sql: |
+      SELECT ROUND(SUM(i.price), 2) AS revenue
+      FROM olist.order_items AS i
+      JOIN olist.orders AS o ON o.order_id = i.order_id
+      JOIN olist.customers AS c ON c.customer_id = o.customer_id
+      WHERE c.customer_state = 'MG'
+
+  - question: "Ödeme tipine göre ortalama değerlendirme puanı nedir?"
+    note: "Ödeme ve değerlendirme ikisi de orders.order_id ile bağlanır."
+    sql: |
+      SELECT p.payment_type, ROUND(AVG(r.review_score), 2) AS avg_score, COUNT(*) AS n
+      FROM olist.order_payments AS p
+      JOIN olist.orders AS o ON o.order_id = p.order_id
+      JOIN olist.order_reviews AS r ON r.order_id = o.order_id
+      GROUP BY p.payment_type
+      ORDER BY avg_score DESC
+
+  - question: "En çok farklı müşteriye satış yapan 5 satıcı kim?"
+    note: "Kişi sayısı customer_unique_id ile; satıcı -> müşteri yolu order_items -> orders -> customers."
+    sql: |
+      SELECT i.seller_id, COUNT(DISTINCT c.customer_unique_id) AS customers
+      FROM olist.order_items AS i
+      JOIN olist.orders AS o ON o.order_id = i.order_id
+      JOIN olist.customers AS c ON c.customer_id = o.customer_id
+      GROUP BY i.seller_id
+      ORDER BY customers DESC
+      LIMIT 5
+
+  - question: "Ortalama kargo ücreti en yüksek 5 ürün kategorisi hangileri (İngilizce adıyla)?"
+    sql: |
+      SELECT t.product_category_name_english AS category, ROUND(AVG(i.freight_value), 2) AS avg_freight
+      FROM olist.order_items AS i
+      JOIN olist.products AS p ON p.product_id = i.product_id
+      LEFT JOIN olist.product_category_name_translation AS t
+        ON t.product_category_name = p.product_category_name
+      GROUP BY t.product_category_name_english
+      ORDER BY avg_freight DESC
+      LIMIT 5
+
+  - question: "bed_bath_table kategorisinde satılan ürünlerin ortalama fiyatı nedir?"
+    note: "İngilizce kategori adına göre filtre translation tablosundan."
+    sql: |
+      SELECT ROUND(AVG(i.price), 2) AS avg_price
+      FROM olist.order_items AS i
+      JOIN olist.products AS p ON p.product_id = i.product_id
+      JOIN olist.product_category_name_translation AS t
+        ON t.product_category_name = p.product_category_name
+      WHERE t.product_category_name_english = 'bed_bath_table'
+
+  - question: "En az 50 değerlendirmesi olan satıcılardan ortalama puanı en düşük 5'i hangileri?"
+    note: "Bir siparişte aynı satıcıdan birden çok kalem olabilir: (satıcı, değerlendirme) çiftlerini önce tekilleştir."
+    sql: |
+      WITH seller_reviews AS (
+        SELECT DISTINCT i.seller_id, r.review_id, r.review_score
+        FROM olist.order_reviews AS r
+        JOIN olist.orders AS o ON o.order_id = r.order_id
+        JOIN olist.order_items AS i ON i.order_id = o.order_id
+      )
+      SELECT seller_id, ROUND(AVG(review_score), 2) AS avg_score, COUNT(*) AS reviews
+      FROM seller_reviews
+      GROUP BY seller_id
+      HAVING COUNT(*) >= 50
+      ORDER BY avg_score ASC
+      LIMIT 5
+
+  - question: "Satıcı ve müşteri aynı eyaletteyken ve farklı eyaletlerdeyken ortalama kargo ücreti nedir?"
+    note: "Satıcı eyaleti sellers'tan (order_items.seller_id), müşteri eyaleti customers'tan (orders.customer_id)."
+    sql: |
+      SELECT CASE WHEN s.seller_state = c.customer_state THEN 'ayni_eyalet' ELSE 'farkli_eyalet' END AS route,
+             ROUND(AVG(i.freight_value), 2) AS avg_freight, COUNT(*) AS items
+      FROM olist.order_items AS i
+      JOIN olist.sellers AS s ON s.seller_id = i.seller_id
+      JOIN olist.orders AS o ON o.order_id = i.order_id
+      JOIN olist.customers AS c ON c.customer_id = o.customer_id
+      GROUP BY 1
+
+  - question: "Rio Grande do Sul'deki (RS) müşterilerin siparişleri ödeme tiplerine göre nasıl dağılıyor?"
+    sql: |
+      SELECT p.payment_type, COUNT(DISTINCT p.order_id) AS orders
+      FROM olist.order_payments AS p
+      JOIN olist.orders AS o ON o.order_id = p.order_id
+      JOIN olist.customers AS c ON c.customer_id = o.customer_id
+      WHERE c.customer_state = 'RS'
+      GROUP BY p.payment_type
+      ORDER BY orders DESC
+
+  - question: "Ciro bakımından en büyük 5 satıcı şehri hangileri?"
+    sql: |
+      SELECT s.seller_city, s.seller_state, ROUND(SUM(i.price), 2) AS revenue
+      FROM olist.order_items AS i
+      JOIN olist.sellers AS s ON s.seller_id = i.seller_id
+      GROUP BY s.seller_city, s.seller_state
+      ORDER BY revenue DESC
+      LIMIT 5
+
+  - question: "Ürün fotoğraf sayısına göre ortalama değerlendirme puanı nasıl değişiyor?"
+    note: "Değerlendirme -> ürün: order_reviews -> orders -> order_items -> products."
+    sql: |
+      SELECT p.product_photos_qty, ROUND(AVG(r.review_score), 2) AS avg_score, COUNT(*) AS n
+      FROM olist.order_reviews AS r
+      JOIN olist.orders AS o ON o.order_id = r.order_id
+      JOIN olist.order_items AS i ON i.order_id = o.order_id
+      JOIN olist.products AS p ON p.product_id = i.product_id
+      WHERE p.product_photos_qty IS NOT NULL
+      GROUP BY p.product_photos_qty
+      ORDER BY p.product_photos_qty
+
+  - question: "Yıllara göre toplam ürün cirosu nedir?"
+    note: "Ciro kalem seviyesinde, yıl orders.order_purchase_timestamp'ten."
+    sql: |
+      SELECT EXTRACT(YEAR FROM o.order_purchase_timestamp)::int AS year, ROUND(SUM(i.price), 2) AS revenue
+      FROM olist.order_items AS i
+      JOIN olist.orders AS o ON o.order_id = i.order_id
+      GROUP BY 1
+      ORDER BY 1
+
+  - question: "Teslim süresi 30 günü aşan siparişlerin en çok olduğu 5 müşteri eyaleti hangileri?"
+    note: "Teslim süresi = order_delivered_customer_date - order_purchase_timestamp, sadece teslim edilenlerde."
+    sql: |
+      SELECT c.customer_state, COUNT(*) AS slow_orders
+      FROM olist.orders AS o
+      JOIN olist.customers AS c ON c.customer_id = o.customer_id
+      WHERE o.order_status = 'delivered' AND o.order_delivered_customer_date IS NOT NULL
+        AND EXTRACT(DAY FROM o.order_delivered_customer_date - o.order_purchase_timestamp) > 30
+      GROUP BY c.customer_state
+      ORDER BY slow_orders DESC
+      LIMIT 5
+
+  # --- dates --------------------------------------------------------------------------------
+  - question: "2018'de verilen siparişlerde aylara göre geç teslim oranı (yüzde) nedir?"
+    note: "Payda teslim edilmiş siparişler; ay = DATE_TRUNC('month', order_purchase_timestamp)."
+    sql: |
+      SELECT DATE_TRUNC('month', o.order_purchase_timestamp)::date AS month,
+             ROUND(100.0 * AVG((o.order_delivered_customer_date > o.order_estimated_delivery_date)::int), 1) AS late_pct
+      FROM olist.orders AS o
+      WHERE o.order_status = 'delivered' AND o.order_delivered_customer_date IS NOT NULL
+        AND o.order_purchase_timestamp >= '2018-01-01' AND o.order_purchase_timestamp < '2019-01-01'
+      GROUP BY 1
+      ORDER BY 1
+
+  - question: "Haftanın günlerine göre sipariş sayıları nedir?"
+    note: "ISODOW: 1 = Pazartesi ... 7 = Pazar."
+    sql: |
+      SELECT EXTRACT(ISODOW FROM o.order_purchase_timestamp)::int AS weekday, COUNT(*) AS orders
+      FROM olist.orders AS o
+      GROUP BY 1
+      ORDER BY 1
+
+  - question: "Günün hangi saatlerinde en çok sipariş veriliyor? İlk 5 saat."
+    sql: |
+      SELECT EXTRACT(HOUR FROM o.order_purchase_timestamp)::int AS hour, COUNT(*) AS orders
+      FROM olist.orders AS o
+      GROUP BY 1
+      ORDER BY orders DESC
+      LIMIT 5
+
+  - question: "Teslim edilen siparişlerde kargoya verilişten müşteriye teslime ortalama kaç gün geçiyor?"
+    sql: |
+      SELECT ROUND(AVG(EXTRACT(EPOCH FROM o.order_delivered_customer_date - o.order_delivered_carrier_date) / 86400), 1) AS avg_days
+      FROM olist.orders AS o
+      WHERE o.order_status = 'delivered' AND o.order_delivered_customer_date IS NOT NULL
+        AND o.order_delivered_carrier_date IS NOT NULL
+
+  - question: "Siparişlerde tahmini teslim süresi (sipariş anından tahmini teslim tarihine) ortalama kaç gün?"
+    sql: |
+      SELECT ROUND(AVG(EXTRACT(EPOCH FROM o.order_estimated_delivery_date - o.order_purchase_timestamp) / 86400), 1) AS avg_estimated_days
+      FROM olist.orders AS o
+
+  - question: "Kasım 2017'de en çok sipariş verilen 5 gün hangileri?"
+    note: "Ay filtresi yarı açık aralıkla: >= ayın 1'i AND < sonraki ayın 1'i."
+    sql: |
+      SELECT o.order_purchase_timestamp::date AS day, COUNT(*) AS orders
+      FROM olist.orders AS o
+      WHERE o.order_purchase_timestamp >= '2017-11-01' AND o.order_purchase_timestamp < '2017-12-01'
+      GROUP BY 1
+      ORDER BY orders DESC
+      LIMIT 5
+
+  - question: "Değerlendirmeler oluşturulduktan ortalama kaç saat sonra cevaplanıyor?"
+    sql: |
+      SELECT ROUND(AVG(EXTRACT(EPOCH FROM r.review_answer_timestamp - r.review_creation_date) / 3600), 1) AS avg_hours
+      FROM olist.order_reviews AS r
+      WHERE r.review_answer_timestamp IS NOT NULL
+
+  - question: "2018'in ikinci yarısında her ay kaç sipariş iptal edildi?"
+    sql: |
+      SELECT DATE_TRUNC('month', o.order_purchase_timestamp)::date AS month, COUNT(*) AS canceled
+      FROM olist.orders AS o
+      WHERE o.order_status = 'canceled'
+        AND o.order_purchase_timestamp >= '2018-07-01' AND o.order_purchase_timestamp < '2019-01-01'
+      GROUP BY 1
+      ORDER BY 1
+
+  # --- aggregations -------------------------------------------------------------------------
+  - question: "Ödeme tiplerine göre ortalama taksit sayısı nedir?"
+    sql: |
+      SELECT p.payment_type, ROUND(AVG(p.payment_installments), 2) AS avg_installments
+      FROM olist.order_payments AS p
+      GROUP BY p.payment_type
+      ORDER BY avg_installments DESC
+
+  - question: "En pahalı 5 sipariş kalemi hangileri?"
+    sql: |
+      SELECT i.order_id, i.product_id, i.price
+      FROM olist.order_items AS i
+      ORDER BY i.price DESC
+      LIMIT 5
+
+  - question: "Değerlendirme puanlarına göre yorum yazılma oranı nedir?"
+    sql: |
+      SELECT r.review_score, ROUND(100.0 * AVG((r.review_comment_message IS NOT NULL)::int), 1) AS comment_pct
+      FROM olist.order_reviews AS r
+      GROUP BY r.review_score
+      ORDER BY r.review_score
+
+  - question: "En çok ürünü olan 5 kategori hangileri (Portekizce kategori adıyla)?"
+    sql: |
+      SELECT p.product_category_name, COUNT(*) AS products
+      FROM olist.products AS p
+      WHERE p.product_category_name IS NOT NULL
+      GROUP BY p.product_category_name
+      ORDER BY products DESC
+      LIMIT 5
+
+  - question: "Bir siparişte ortalama kaç ürün kalemi var?"
+    sql: |
+      SELECT ROUND(AVG(n), 2) AS avg_items
+      FROM (SELECT i.order_id, COUNT(*) AS n FROM olist.order_items AS i GROUP BY i.order_id) AS per_order
+
+  - question: "Sipariş durumuna göre ortalama sipariş tutarı (ödemelere göre) nedir?"
+    note: "Sipariş tutarı: önce sipariş başına SUM(payment_value), sonra ortalama."
+    sql: |
+      SELECT o.order_status, ROUND(AVG(t.total), 2) AS avg_order_value
+      FROM olist.orders AS o
+      JOIN (SELECT p.order_id, SUM(p.payment_value) AS total
+            FROM olist.order_payments AS p GROUP BY p.order_id) AS t ON t.order_id = o.order_id
+      GROUP BY o.order_status
+      ORDER BY avg_order_value DESC
+
+  # --- filters ------------------------------------------------------------------------------
+  - question: "Yorum metni yazılmış kaç değerlendirme var?"
+    sql: |
+      SELECT COUNT(*) AS reviews_with_comment
+      FROM olist.order_reviews AS r
+      WHERE r.review_comment_message IS NOT NULL
+
+  - question: "Ağırlığı 10 kg'dan fazla olan kaç ürün var?"
+    note: "Ağırlık gram cinsinden: product_weight_g."
+    sql: |
+      SELECT COUNT(*) AS heavy_products
+      FROM olist.products AS p
+      WHERE p.product_weight_g > 10000
+
+  - question: "Birden fazla ödeme kaydı olan kaç sipariş var?"
+    sql: |
+      SELECT COUNT(*) AS orders
+      FROM (SELECT p.order_id FROM olist.order_payments AS p
+            GROUP BY p.order_id HAVING COUNT(*) > 1) AS multi
